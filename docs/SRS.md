@@ -39,7 +39,7 @@ A high-performance desktop storage analyzer and file management utility for Wind
 
 #### FR-5: Safe File Operations & State Sync
 - **FR-5.1:** Deleting a file/folder via "Move to Recycle Bin" shall invoke the native Windows Recycle Bin API (`trash` crate).
-- **FR-5.2:** Upon successful deletion, the backend shall return the freed byte count, and the frontend shall subtract that size up the ancestor tree in O(depth) time without requiring a full disk re-scan.
+- **FR-5.2:** Upon successful deletion, the backend shall return the byte count that left the folder (`freedBytes`), and the frontend shall subtract that size up the ancestor tree in O(depth) time without requiring a full disk re-scan.
 - **FR-5.3:** Before any user-initiated delete, the UI shall show a preview confirm listing the items (scrollable), total count, total size, and destination (Recycle Bin vs permanent).
 - **FR-5.4:** Successful deletes append a JSONL entry (timestamp, path, size, method) under the app data directory. The Deleted tab shows recent entries and offers Restore when a Recycle Bin match is found, otherwise Open Recycle Bin.
 
@@ -52,15 +52,17 @@ A high-performance desktop storage analyzer and file management utility for Wind
 #### FR-7: Reclaim, with a sentence
 - **FR-7.1:** Opening Reclaim does not scan. After a finished drive scan, a Scan button walks the index for catalog matches on a background thread, so the window stays responsive. Progress every 100ms reports how many index entries have been checked, the path being matched, and bytes found for each catalog group. The Recycle Bin is queried after that walk. Cancel stops the walk and keeps the previous report. Re-scan runs the pass again once rows are listed. Each row has a tier, the byte total, one sentence, and Reveal.
 - **FR-7.2:** Safe covers user Temp, Windows Temp, the Windows Update download cache, the Delivery Optimization cache, thumbnail cache files, and browser caches. They can be recycled together after one confirm that shows count and bytes.
-- **FR-7.3:** Rebuilds covers `node_modules`, the npm cache, the pip cache, the Cargo registry, and Steam shader caches outside protected folders. The confirm is the same shape. The sentence says the tool will recreate them.
+- **FR-7.3:** Rebuilds covers `node_modules` beside a `package.json`, the npm cache, the pip cache, the Cargo registry, and Steam shader caches outside protected folders. The confirm is the same shape. The sentence says the tool will recreate them. `node_modules` is not offered inside `AppData`, `ProgramData`, an editor extension folder, a packaged app, or a Scoop app, because nothing would reinstall it there.
 - **FR-7.4:** Review covers `Windows.old`, Downloads files of at least 100 MiB that are older than 30 days, and Docker or WSL virtual disks. One item at a time. There is no group clean.
 - **FR-7.5:** System explains `hiberfil.sys` and `pagefile.sys` and offers no delete. Recycle Bin size comes from `SHQueryRecycleBinW`. Emptying it is a separate confirm and uses `SHEmptyRecycleBinW`, not `permanent_delete`.
 - **FR-7.6:** Reclaim calls the Recycle Bin only. There is no "clean everything" and no permanent delete on this screen.
+- **FR-7.7:** A match inside a folder that already has a row is not listed again, so its bytes count once.
+- **FR-7.8:** A cleanup continues past an item that fails. If anything stayed, a dialog says how much moved and lists each remaining path with the reason.
 
 #### FR-8: Duplicates people can trust
 - **FR-8.1:** Duplicate review does not run during a scan. The user starts it. Cancel uses `Arc<AtomicBool>`. Progress streams on a channel.
 - **FR-8.2:** Candidates are files of at least 1 MiB that share a size. Confirmation is a content hash. Hard links (same file id), offline files, cloud-recall files, and reparse points are skipped.
-- **FR-8.3:** A group shows wasted bytes and a keeper: a copy outside the user libraries (Documents, Music, Pictures, Videos, Desktop) when one exists, otherwise the shortest path. Recycling the other copies happens after a confirm. The keeper stays.
+- **FR-8.3:** A group shows wasted bytes and a suggested keeper: a copy in the user libraries (Documents, Music, Pictures, Videos, Desktop) first, then an ordinary folder, and a temp or cache folder only when there is nothing else. The shortest path breaks a tie. The user can choose a different keeper, and copies in temp or cache folders are marked. Recycling the other copies happens after a confirm. The backend refuses unless one unchanged file of the group stays.
 - **FR-8.4:** At most 100 groups are returned, largest wasted bytes first.
 
 #### FR-9: What grew
@@ -72,7 +74,7 @@ A high-performance desktop storage analyzer and file management utility for Wind
 - **FR-10.2:** A click selects a tile, including the aggregate. A double click on a folder focuses it, the same as a liquid ball. Layout runs when the graph payload or the pane size changes, not inside `useFrame`. `GRAPH_CHILD_CAP` stays 60.
 
 #### FR-11: Delete means the Recycle Bin
-- **FR-11.1:** Delete asks with a preview (items, count, size, Recycle Bin destination), then moves the selection to the Recycle Bin and toasts the freed bytes. A node in the current graph drains after that confirm. Shift+Delete keeps a stronger permanent-delete confirm (explicit acknowledgment). Drive roots, `\Windows\`, `\Program Files\`, and `\Program Files (x86)\` cannot be deleted through explorer trash or permanent delete (backend refuses even if the UI confirm is bypassed).
+- **FR-11.1:** Delete asks with a preview (items, count, size, Recycle Bin destination), then moves the selection to the Recycle Bin. The toast says how much moved, that the bin must be emptied to free the space, and offers to empty it behind the usual confirm. In the liquid view a node in the current graph drains after the confirm. In the area map the delete runs at once. Shift+Delete keeps a stronger permanent-delete confirm (explicit acknowledgment). Drive roots, `\Windows\`, `\Program Files\`, and `\Program Files (x86)\` cannot be deleted through explorer trash or permanent delete. Neither can `\Users`, a whole user profile, `\ProgramData`, or `\Recovery`; files inside a profile or `\ProgramData` can (backend refuses even if the UI confirm is bypassed).
 
 #### FR-12: In-app updates
 - **FR-12.1:** On desktop startup the app shall check for updates in the background against the configured GitHub Releases `latest.json` endpoint. A check failure (offline, unsigned build, draft-only release) stays silent.
@@ -91,7 +93,7 @@ These decisions are part of the contract. The implementation detail lives in [AR
 - ReFS volumes are listed alongside NTFS, exFAT, and FAT32. Removable drives are listed regardless of filesystem.
 - Drive roots (`C:\`) cannot be deleted. `permanent_delete` is the only command allowed to erase bytes, and only after the UI confirmation modal. The backend also refuses never-delete prefixes on `trash_path` and `permanent_delete` without relying on the UI.
 - Reclaim and duplicate review never call `permanent_delete`. They recycle through the Recycle Bin. Emptying the Recycle Bin uses the Windows recycle API.
-- The never-delete list refuses `\Windows\` except the named safe caches for reclaim only (Windows Temp, Windows Update download cache, Delivery Optimization cache), `\Program Files\`, `\Program Files (x86)\`, and drive roots. Duplicate review and explorer delete have no Windows-cache exception.
+- The never-delete list refuses `\Windows\` except the named safe caches for reclaim only (Windows Temp, Windows Update download cache, Delivery Optimization cache), `\Program Files\`, `\Program Files (x86)\`, `\Recovery\`, the `\Users`, user profile, and `\ProgramData` folders themselves, and drive roots. Duplicate review and explorer delete have no Windows-cache exception.
 - Insight, search, reclaim, duplicate, and growth results are never merged into tree pages or the hidden folder list.
 - The area map uses the existing graph payload. It does not raise `GRAPH_CHILD_CAP`.
 - The growth file is a compact snapshot, not a second copy of the tree, and it is not sent wholesale to the webview.

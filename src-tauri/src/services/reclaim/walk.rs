@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::models::{
@@ -47,6 +47,8 @@ pub fn walk(
     let mut thumbs: HashMap<String, (u64, Vec<String>)> = HashMap::new();
     let mut group_bytes = [0_u64; 6];
     let mut last_path = "";
+    let packages = package_folders(facts);
+    let mut listed: HashSet<&str> = HashSet::new();
 
     for (seen, fact) in facts.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
@@ -73,8 +75,19 @@ pub fn walk(
             false,
             false,
         ));
-        if !push_fact(fact, &mut rows, &mut thumbs, &mut group_bytes) {
+        // The index inserts a parent before its children, so an outer row is already listed here.
+        if inside_listed(&fact.path, &listed) {
             continue;
+        }
+        let beside_package = ready_parent(&fact.path).is_some_and(|dir| packages.contains(dir));
+        if push_fact(
+            fact,
+            beside_package,
+            &mut rows,
+            &mut thumbs,
+            &mut group_bytes,
+        ) {
+            listed.insert(&fact.path);
         }
     }
     fold_thumbs(&mut rows, thumbs);
@@ -143,9 +156,36 @@ fn tick<'a>(
     }
 }
 
-/// Returns false when the fact is skipped. Checked count still includes it.
+/// Folders that directly hold a `package.json`.
+fn package_folders(facts: &[NodeFact]) -> HashSet<&str> {
+    facts
+        .iter()
+        .filter(|fact| {
+            fact.kind == NodeKind::File && fact.name.eq_ignore_ascii_case("package.json")
+        })
+        .filter_map(|fact| ready_parent(&fact.path))
+        .collect()
+}
+
+/// True under a folder that already has a row. That row's size and its recycle cover this path.
+fn inside_listed(path: &str, listed: &HashSet<&str>) -> bool {
+    if listed.is_empty() {
+        return false;
+    }
+    let mut current = ready_parent(path);
+    while let Some(dir) = current {
+        if listed.contains(dir) {
+            return true;
+        }
+        current = ready_parent(dir);
+    }
+    false
+}
+
+/// Returns true when the fact became a folder row. The checked count includes every fact.
 fn push_fact(
     fact: &NodeFact,
+    beside_package: bool,
     rows: &mut Vec<ReclaimRow>,
     thumbs: &mut HashMap<String, (u64, Vec<String>)>,
     group_bytes: &mut [u64; 6],
@@ -154,7 +194,7 @@ fn push_fact(
         return false;
     }
     if fact.kind == NodeKind::Folder {
-        if let Some(hit) = match_dir(&fact.path, &fact.name) {
+        if let Some(hit) = match_dir(&fact.path, &fact.name, beside_package) {
             add(group_bytes, group_for_dir(hit.id, hit.tier), fact.size);
             rows.push(super::row(
                 format!("{}:{}", hit.id, fact.path),
@@ -167,11 +207,12 @@ fn push_fact(
                 true,
                 vec![fact.path.clone()],
             ));
+            return true;
         }
-        return true;
+        return false;
     }
     if fact.kind != NodeKind::File {
-        return true;
+        return false;
     }
     match match_file(&fact.path, &fact.name) {
         Some(FileHit::System { title, sentence }) => {
@@ -217,7 +258,7 @@ fn push_fact(
         }
         None => {}
     }
-    true
+    false
 }
 
 fn fold_thumbs(rows: &mut Vec<ReclaimRow>, thumbs: HashMap<String, (u64, Vec<String>)>) {

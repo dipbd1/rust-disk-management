@@ -26,6 +26,7 @@ fn sample() -> ScanIndex {
         ("C:\\Users\\me\\AppData\\Local\\Temp", true, 0),
         ("C:\\Users\\me\\AppData\\Local\\Temp\\b.tmp", false, 70),
         ("C:\\Users\\me\\proj", true, 0),
+        ("C:\\Users\\me\\proj\\package.json", false, 0),
         ("C:\\Users\\me\\proj\\node_modules", true, 0),
         ("C:\\Users\\me\\proj\\node_modules\\leftpad.js", false, 20),
         ("C:\\hiberfil.sys", false, 100),
@@ -111,4 +112,92 @@ fn index_tick_leaves_the_recycle_bin_pending() {
                 .all(|group| group.status == ReclaimGroupStatus::Scanning);
     });
     assert!(pending);
+}
+
+/// Inserts every missing parent folder, so a test lists only the files it cares about.
+fn index_of(files: &[(&str, u64)]) -> ScanIndex {
+    let mut index = ScanIndex::new(1);
+    index.insert("C:\\", true, 0).unwrap();
+    for (path, size) in files {
+        for (at, _) in path.match_indices('\\').skip(1) {
+            index.insert(&path[..at], true, 0).unwrap();
+        }
+        index.insert(path, false, *size).unwrap();
+    }
+    index
+}
+
+fn revealed(index: &ScanIndex) -> Vec<String> {
+    let bin = RecycleBinStatus {
+        size_bytes: 0,
+        item_count: 0,
+        available: false,
+    };
+    report(index, bin)
+        .rows
+        .into_iter()
+        .map(|row| row.reveal_path)
+        .collect()
+}
+
+#[test]
+fn node_modules_needs_a_package_json_beside_it() {
+    let index = index_of(&[
+        ("C:\\work\\app\\package.json", 1),
+        ("C:\\work\\app\\node_modules\\x\\package.json", 1),
+        ("C:\\work\\app\\node_modules\\x\\node_modules\\y.js", 1),
+        ("C:\\nvm\\v24\\node_modules\\npm\\package.json", 1),
+    ]);
+    assert_eq!(revealed(&index), ["C:\\work\\app\\node_modules"]);
+}
+
+#[test]
+fn node_modules_of_installed_programs_are_never_offered() {
+    let index = index_of(&[
+        (
+            "C:\\Users\\me\\AppData\\Local\\Programs\\VS\\package.json",
+            1,
+        ),
+        (
+            "C:\\Users\\me\\AppData\\Local\\Programs\\VS\\node_modules\\a.js",
+            1,
+        ),
+        ("C:\\Users\\me\\AppData\\Roaming\\npm\\package.json", 1),
+        (
+            "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\a.js",
+            1,
+        ),
+        ("C:\\Users\\me\\.vscode\\extensions\\lint\\package.json", 1),
+        (
+            "C:\\Users\\me\\.vscode\\extensions\\lint\\node_modules\\a.js",
+            1,
+        ),
+        ("C:\\Users\\me\\.cursor\\extensions\\lint\\package.json", 1),
+        (
+            "C:\\Users\\me\\.cursor\\extensions\\lint\\node_modules\\a.js",
+            1,
+        ),
+        ("C:\\tools\\Code\\resources\\app\\package.json", 1),
+        ("C:\\tools\\Code\\resources\\app\\node_modules\\a.js", 1),
+        ("C:\\ProgramData\\tool\\package.json", 1),
+        ("C:\\ProgramData\\tool\\node_modules\\a.js", 1),
+        ("C:\\Users\\me\\scoop\\apps\\tool\\package.json", 1),
+        ("C:\\Users\\me\\scoop\\apps\\tool\\node_modules\\a.js", 1),
+    ]);
+    assert_eq!(revealed(&index), Vec::<String>::new());
+}
+
+#[test]
+fn a_row_inside_another_row_is_listed_and_counted_once() {
+    let index = index_of(&[
+        ("C:\\dev\\npm-cache\\pkg\\package.json", 1),
+        ("C:\\dev\\npm-cache\\pkg\\node_modules\\a.js", 30),
+        (
+            "C:\\Windows.old\\Users\\me\\AppData\\Local\\Temp\\b.tmp",
+            50,
+        ),
+    ]);
+    assert_eq!(revealed(&index), ["C:\\dev\\npm-cache", "C:\\Windows.old"]);
+    let outcome = walk(&snapshot(&index), &AtomicBool::new(false), |_| {});
+    assert_eq!(outcome.group_bytes, [0, 0, 0, 31, 50, 0]);
 }

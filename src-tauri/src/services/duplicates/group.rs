@@ -36,6 +36,7 @@ pub fn build_groups(items: Vec<Candidate>) -> (Vec<DuplicateGroup>, bool) {
         let mut keeper = None;
         for (index, item) in unique.into_iter().enumerate() {
             let file = DuplicateFile {
+                temporary: is_temporary(&item.path),
                 path: item.path,
                 name: item.name,
                 size_bytes: item.size_bytes,
@@ -61,13 +62,41 @@ pub fn build_groups(items: Vec<Candidate>) -> (Vec<DuplicateGroup>, bool) {
     (groups, truncated)
 }
 
+/// Personal folders first, then ordinary ones, then temp and cache folders. A shorter path breaks a tie.
 pub fn better_keeper(path: &str, other: &str) -> bool {
-    let path_lib = in_user_library(path);
-    let other_lib = in_user_library(other);
-    if path_lib != other_lib {
-        return !path_lib;
+    let rank = keep_rank(path);
+    let other_rank = keep_rank(other);
+    if rank != other_rank {
+        return rank < other_rank;
     }
     path.len() < other.len() || (path.len() == other.len() && path < other)
+}
+
+fn keep_rank(path: &str) -> u8 {
+    let segs = segments(path);
+    let folders = parent_segments(&segs);
+    if folders.iter().any(|seg| is_throwaway(seg)) {
+        2
+    } else if in_personal_folder(folders) {
+        0
+    } else {
+        1
+    }
+}
+
+fn is_temporary(path: &str) -> bool {
+    parent_segments(&segments(path))
+        .iter()
+        .any(|seg| is_throwaway(seg))
+}
+
+/// Everything but the last segment, so a file's own name never decides.
+fn parent_segments(segs: &[String]) -> &[String] {
+    segs.split_last().map_or(&[], |(_, folders)| folders)
+}
+
+fn is_throwaway(seg: &str) -> bool {
+    matches!(seg, "temp" | "tmp" | "cache2" | "caches") || seg.ends_with("cache")
 }
 
 fn collapse_ids(bucket: Vec<Candidate>) -> Vec<Candidate> {
@@ -94,17 +123,19 @@ fn keeper_index(items: &[Candidate]) -> usize {
     best
 }
 
-fn in_user_library(path: &str) -> bool {
-    let segs = segments(path);
-    let Some(users) = segs.iter().position(|seg| seg == "users") else {
+/// `folders` starts at the drive: `c:`, `users`, the profile, then the folders inside it.
+fn in_personal_folder(folders: &[String]) -> bool {
+    if folders.get(1).is_none_or(|seg| seg != "users") {
         return false;
-    };
-    segs[users + 2..].iter().any(|seg| {
-        matches!(
-            seg.as_str(),
-            "documents" | "music" | "pictures" | "videos" | "desktop"
-        )
-    })
+    }
+    let inside = folders.get(3..).unwrap_or_default();
+    !inside.iter().any(|seg| seg == "appdata")
+        && inside.iter().any(|seg| {
+            matches!(
+                seg.as_str(),
+                "documents" | "music" | "pictures" | "videos" | "desktop"
+            )
+        })
 }
 
 #[cfg(test)]
@@ -146,12 +177,82 @@ mod tests {
             .iter()
             .find(|group| group.id == "hash-e")
             .expect("photo group");
-        assert_eq!(photo.keeper.path, "C:\\projects\\photo.bin");
+        assert_eq!(photo.keeper.path, "C:\\Users\\me\\Documents\\photo.bin");
         assert_eq!(photo.wasted_bytes, 10);
         assert_eq!(photo.copies.len(), 1);
         assert!(!better_keeper(
             "C:\\Windows\\Temp\\a.bin",
             "C:\\work\\a.bin"
         ));
+    }
+
+    fn keeper_of(paths: &[&str]) -> String {
+        let items = paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| item(path, "h", index as u64))
+            .collect();
+        let (groups, _) = build_groups(items);
+        groups[0].keeper.path.clone()
+    }
+
+    #[test]
+    fn keeps_the_personal_copy_over_temp_and_ordinary_folders() {
+        let pictures = "C:\\Users\\me\\OneDrive\\Pictures\\Trips\\2026\\photo.jpg";
+        assert_eq!(
+            keeper_of(&[
+                "C:\\Users\\me\\AppData\\Local\\Temp\\photo.jpg",
+                "D:\\photo.jpg",
+                pictures,
+            ]),
+            pictures
+        );
+    }
+
+    #[test]
+    fn never_suggests_a_temp_or_cache_copy_when_another_exists() {
+        let archive = "D:\\archive\\a\\long\\way\\down\\photo.jpg";
+        for throwaway in [
+            "D:\\Temp\\photo.jpg",
+            "D:\\tmp\\photo.jpg",
+            "D:\\x\\Cache\\photo.jpg",
+            "D:\\x\\.cache\\photo.jpg",
+            "D:\\x\\Code Cache\\photo.jpg",
+            "D:\\npm-cache\\photo.jpg",
+            "C:\\Users\\me\\Pictures\\Temp\\photo.jpg",
+        ] {
+            assert_eq!(keeper_of(&[throwaway, archive]), archive, "{throwaway}");
+        }
+    }
+
+    #[test]
+    fn app_data_is_not_a_personal_folder() {
+        let plain = "D:\\work\\projects\\notes\\deep\\a.bin";
+        assert_eq!(
+            keeper_of(&[
+                "C:\\Users\\me\\AppData\\Local\\App\\Documents\\a.bin",
+                plain
+            ]),
+            "D:\\work\\projects\\notes\\deep\\a.bin"
+        );
+    }
+
+    #[test]
+    fn marks_copies_that_sit_in_a_temporary_folder() {
+        let (groups, _) = build_groups(vec![
+            item("D:\\keep\\a.bin", "h", 1),
+            item("D:\\Temp\\a.bin", "h", 2),
+        ]);
+        assert!(!groups[0].keeper.temporary);
+        assert!(groups[0].copies[0].temporary);
+    }
+
+    #[test]
+    fn a_file_named_users_does_not_crash() {
+        assert_eq!(keeper_of(&["D:\\a\\users", "D:\\b\\users"]), "D:\\a\\users");
+        assert_eq!(
+            keeper_of(&["D:\\a\\users\\users", "D:\\some\\other\\folder\\users"]),
+            "D:\\a\\users\\users"
+        );
     }
 }

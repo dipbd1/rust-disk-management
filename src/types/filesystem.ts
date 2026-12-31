@@ -163,15 +163,25 @@ export interface ReclaimProgress {
   cancelled: boolean;
 }
 
+/** An item that stayed where it was, and why. */
+export interface RecycleFailure {
+  path: string;
+  reason: string;
+}
+
+/** `freedBytes` left their folders. The space is free only once the bin is emptied. */
 export interface RecycleBatch {
   freedBytes: number;
   results: DeleteResult[];
+  failures: RecycleFailure[];
 }
 
 export interface DuplicateFile {
   path: string;
   name: string;
   sizeBytes: number;
+  /** Sits in a temp or cache folder. */
+  temporary: boolean;
 }
 
 export interface DuplicateGroup {

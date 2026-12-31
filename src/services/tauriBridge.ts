@@ -21,6 +21,7 @@ import type {
   ReclaimReport,
   ReclaimScanResult,
   RecycleBatch,
+  RecycleBinStatus,
   RestoreResult,
   ScanProgress,
 } from "../types/filesystem";
@@ -243,6 +244,10 @@ function awaitBrowserReclaim(onProgress: (progress: ReclaimProgress) => void): P
 
 export function recycleReclaim(ids: string[]): Promise<RecycleBatch> {
   return invoke<RecycleBatch>("recycle_reclaim", { ids });
+}
+
+export function recycleBinStatus(): Promise<RecycleBinStatus> {
+  return invoke<RecycleBinStatus>("recycle_bin_status");
 }
 
 export function emptyRecycleBin(): Promise<BinEmptyResult> {

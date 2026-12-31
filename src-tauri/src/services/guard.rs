@@ -21,6 +21,9 @@ pub fn is_refused(path: &str, mode: GuardMode) -> bool {
     {
         return true;
     }
+    if protected_folder(&segs) {
+        return true;
+    }
     if !os_windows(&segs) {
         return false;
     }
@@ -36,6 +39,20 @@ pub(crate) fn segments(path: &str) -> Vec<String> {
         .filter(|part| !part.is_empty())
         .map(|part| part.to_ascii_lowercase())
         .collect()
+}
+
+/// Folders Windows or a whole account depends on. Files inside a profile or `ProgramData` stay
+/// deletable. `Recovery` holds only the recovery image, so nothing in it is.
+fn protected_folder(segs: &[String]) -> bool {
+    if segs.first().is_none_or(|seg| !is_drive_letter(seg)) {
+        return false;
+    }
+    match segs.get(1).map(String::as_str) {
+        Some("users") => segs.len() <= 3,
+        Some("programdata") => segs.len() == 2,
+        Some("recovery") => true,
+        _ => false,
+    }
 }
 
 fn os_windows(segs: &[String]) -> bool {
@@ -118,5 +135,40 @@ mod tests {
             "C:\\Program Files\\App\\readme.txt",
             GuardMode::Delete
         ));
+    }
+
+    const MODES: [GuardMode; 3] = [GuardMode::Reclaim, GuardMode::Duplicates, GuardMode::Delete];
+
+    #[test]
+    fn refuses_profile_and_system_folders_themselves() {
+        for mode in MODES {
+            for path in [
+                "C:\\Users",
+                "c:/users/",
+                "C:\\Users\\me",
+                "C:\\Users\\Public",
+                "D:\\Users\\me",
+                "C:\\ProgramData",
+                "C:\\Recovery",
+                "C:\\Recovery\\WindowsRE\\Winre.wim",
+            ] {
+                assert!(is_refused(path, mode), "{path}");
+            }
+        }
+    }
+
+    #[test]
+    fn allows_ordinary_files_inside_those_folders() {
+        for mode in MODES {
+            for path in [
+                "C:\\Users\\me\\Downloads",
+                "C:\\Users\\me\\notes.txt",
+                "C:\\ProgramData\\App\\old.log",
+                "D:\\work\\Users\\me",
+                "D:\\work\\Recovery\\a.bin",
+            ] {
+                assert!(!is_refused(path, mode), "{path}");
+            }
+        }
     }
 }

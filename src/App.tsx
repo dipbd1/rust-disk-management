@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ConfirmDelete } from "./components/explorer/ConfirmDelete";
 import { RecycleConfirm } from "./components/explorer/RecycleConfirm";
+import { RecycleReportDialog } from "./components/explorer/RecycleReportDialog";
 import { Toast } from "./components/explorer/Toast";
 import { AboutDialog } from "./components/layout/AboutDialog";
 import { ElevationPrompt } from "./components/layout/ElevationPrompt";
@@ -44,6 +45,7 @@ export default function App() {
       <UpdatePrompt />
       <ConfirmDelete />
       <RecycleConfirm />
+      <RecycleReportDialog />
       <Toast />
     </div>
   );

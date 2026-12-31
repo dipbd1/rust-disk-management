@@ -873,7 +873,7 @@ dependencies = [
 
 [[package]]
 name = "disk-space-management"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "arboard",
  "notify",

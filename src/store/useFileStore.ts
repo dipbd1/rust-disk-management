@@ -15,8 +15,10 @@ import {
   cancelReclaim,
   confirmRecycle,
   dismissRecycle,
+  dismissRecycleReport,
   loadReclaim,
   promptRecycle,
+  requestEmptyBin,
   startDuplicates,
 } from "./cleanupActions";
 import {
@@ -85,4 +87,6 @@ export const useFileStore = create<FileStore>((set, get) => ({
   promptRecycle: (prompt) => promptRecycle(set, prompt),
   confirmRecycle: () => confirmRecycle(set, get),
   dismissRecycle: () => dismissRecycle(set),
+  dismissRecycleReport: () => dismissRecycleReport(set),
+  requestEmptyBin: () => requestEmptyBin(set, get),
 }));

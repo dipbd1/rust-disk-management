@@ -2,6 +2,8 @@ import type { GraphView } from "../types/filesystem";
 import { errorMessage, formatBytes } from "../lib/format";
 import { pathTail, singlePreview } from "../lib/deletePreview";
 import { isDriveRoot } from "../lib/paths";
+import { movedToast } from "../lib/recycle";
+import { useVisualizerStore } from "../components/visualizer/visualizerState";
 import { copyPath, permanentDelete, revealInExplorer, trashPath, watchPath } from "../services/tauriBridge";
 import { applyDelete, nodeByPath } from "./cache";
 import { loadGraph, refreshList, watchFocused } from "./navActions";
@@ -36,7 +38,7 @@ async function commit(set: SetFile, get: GetFile, path: string, mode: "trash" | 
       ...applyDelete(state, result),
       toast:
         mode === "trash"
-          ? `Moved to the Recycle Bin · ${formatBytes(result.freedBytes)} freed`
+          ? movedToast(result.freedBytes)
           : `Permanently deleted · ${formatBytes(result.freedBytes)} freed`,
       largestPage: null,
       searchPage: null,
@@ -90,7 +92,9 @@ export function requestTrash(set: SetFile, get: GetFile, path: string): void {
 
 export function beginTrash(set: SetFile, get: GetFile, path: string): void {
   if (!canDestroy(get(), path)) return;
-  if (inGraph(get().graphView, path)) {
+  // Only the liquid canvas plays the drain and calls `finishDrain`. The area map has nothing to wait for.
+  const liquid = useVisualizerStore.getState().surface === "liquid";
+  if (liquid && inGraph(get().graphView, path)) {
     set({ drainingId: path });
     return;
   }

@@ -8,7 +8,9 @@ use tauri_remote_ui::EmitterExt;
 
 use crate::error::AppError;
 use crate::limits::PROGRESS_INTERVAL_MS;
-use crate::models::{ReclaimProgress, ReclaimReport, ReclaimScanResult, RecycleBatch};
+use crate::models::{
+    ReclaimProgress, ReclaimReport, ReclaimScanResult, RecycleBatch, RecycleBinStatus,
+};
 use crate::services::guard::GuardMode;
 use crate::services::{deletion, reclaim, recycle_bin};
 use crate::state::AppState;
@@ -46,6 +48,14 @@ pub fn cancel_reclaim(app_state: State<'_, Arc<AppState>>) -> Result<(), AppErro
     Ok(())
 }
 
+/// For the empty-bin offer after a move. The Reclaim pass has its own query.
+#[tauri::command]
+pub async fn recycle_bin_status() -> Result<RecycleBinStatus, AppError> {
+    tauri::async_runtime::spawn_blocking(recycle_bin::query)
+        .await
+        .map_err(|err| AppError::Reclaim(format!("recycle bin query stopped: {err}")))
+}
+
 #[tauri::command]
 pub async fn recycle_reclaim(
     app: AppHandle,
@@ -64,7 +74,12 @@ pub async fn recycle_reclaim(
         Err(err) => return Err(AppError::Reclaim(format!("reclaim scan stopped: {err}"))),
     };
     let log_dir = app.path().app_data_dir().ok();
-    deletion::trash_many(&state, &paths, GuardMode::Reclaim, log_dir.as_deref())
+    Ok(deletion::trash_many(
+        &state,
+        &paths,
+        GuardMode::Reclaim,
+        log_dir.as_deref(),
+    ))
 }
 
 async fn run_reclaim(

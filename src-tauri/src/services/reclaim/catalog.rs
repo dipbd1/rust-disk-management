@@ -19,7 +19,8 @@ pub enum FileHit {
     Thumb,
 }
 
-pub fn match_dir(path: &str, name: &str) -> Option<DirHit> {
+/// `has_package_json` is true when the folder that holds `path` also holds a `package.json`.
+pub fn match_dir(path: &str, name: &str, has_package_json: bool) -> Option<DirHit> {
     let segs = segments(path);
     let name_l = name.to_ascii_lowercase();
     if let Some(hit) = browser_cache(&segs, &name_l) {
@@ -122,7 +123,11 @@ pub fn match_dir(path: &str, name: &str) -> Option<DirHit> {
             return Some(rule.1);
         }
     }
-    if name_l == "node_modules" && segs.iter().filter(|seg| *seg == "node_modules").count() == 1 {
+    if name_l == "node_modules"
+        && has_package_json
+        && segs.iter().filter(|seg| *seg == "node_modules").count() == 1
+        && !installed_program(&segs)
+    {
         return Some(DirHit {
             id: "node-modules",
             tier: ReclaimTier::Rebuild,
@@ -187,6 +192,17 @@ fn is_virtual_disk(name: &str, path: &str) -> bool {
     segments(path)
         .iter()
         .any(|seg| seg == "docker" || seg == "wsl")
+}
+
+/// Nothing reinstalls the packages of an installed program or an editor extension.
+fn installed_program(segs: &[String]) -> bool {
+    segs.iter()
+        .any(|seg| seg == "appdata" || seg == "programdata")
+        || has_seq(segs, &["resources", "app"])
+        || has_seq(segs, &["scoop", "apps"])
+        || segs
+            .windows(2)
+            .any(|pair| pair[0].starts_with('.') && pair[1] == "extensions")
 }
 
 fn ends_with(segs: &[String], tail: &[&str]) -> bool {
