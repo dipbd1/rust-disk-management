@@ -5,6 +5,16 @@ All notable changes to Liquid Storage Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Privacy policy (`PRIVACY.md`), linked from the README and the WinGet manifest's `PrivacyUrl`
+
+### Changed
+
+- WinGet manifests use schema 1.28.0
+
 ## [0.1.1] — 2026-11-25
 
 ### Added
@@ -44,5 +54,6 @@ First public Windows release.
 
 - Windows-only; not published to crates.io
 
+[Unreleased]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.1...HEAD
 [0.1.1]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/dipbd1/rust-disk-management/releases/tag/v0.1.0

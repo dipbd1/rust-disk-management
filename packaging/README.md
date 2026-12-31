@@ -4,7 +4,7 @@ Local manifests for distributing Liquid Storage Manager on Windows. Nothing here
 
 | Path | Purpose |
 | --- | --- |
-| [`winget/`](winget/) | WinGet multi-file manifests (`dipbd1.LiquidStorageManager`, schema 1.6.0) |
+| [`winget/`](winget/) | WinGet multi-file manifests (`dipbd1.LiquidStorageManager`, schema 1.28.0) |
 | [`scoop/liquid-storage-manager.json`](scoop/liquid-storage-manager.json) | Scoop app manifest with GitHub `checkver` + `autoupdate` |
 | [`.github/workflows/winget.yml`](../.github/workflows/winget.yml) | On published release, opens a PR to `microsoft/winget-pkgs` when `WINGET_TOKEN` is set |
 
@@ -64,6 +64,8 @@ InstallerSha256: REPLACE_WITH_SHA256
 5. Wait for the Microsoft WinGet pipeline to merge/approve.
 
 Do **not** expect the Actions workflow to create the first PR successfully until that package already exists.
+
+WinGet reviewers require a current manifest schema (1.28.0 here, in each `$schema` URL and `ManifestVersion`) and a `PrivacyUrl`, because the app saves file paths on the PC. `PrivacyUrl` points to [`PRIVACY.md`](../PRIVACY.md) on `main`: keep that file at the same path, and update it in the same change whenever the app stores or sends something new.
 
 Validate locally (Windows with WinGet CLI):
 
