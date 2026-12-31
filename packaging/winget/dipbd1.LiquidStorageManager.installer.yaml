@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 #
 # SHA256 values below were computed from the v0.1.0 draft release assets.
 # After publishing (or rebuilding) the release, recompute and replace them:
@@ -39,4 +39,4 @@ Installers:
       Silent: /quiet /norestart
       SilentWithProgress: /passive /norestart
 ManifestType: installer
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0

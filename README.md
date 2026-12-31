@@ -126,6 +126,10 @@ Deletes are meant to feel reversible for early use:
 - **Protected paths.** Drive roots, `\Windows\`, `\Program Files\`, and `\Program Files (x86)\` are refused by the backend even if a confirm is skipped.
 - **Recent deletions.** The Deleted tab logs what this app removed and offers Restore when the Recycle Bin still has the item, or Open Recycle Bin otherwise.
 
+## Privacy
+
+Scans stay on your PC, and there is no telemetry. The app saves growth snapshots and a deletion log in your Windows profile, and checks GitHub for updates. See the [privacy policy](PRIVACY.md) for what is stored, for how long, and how to delete it.
+
 ## Cleanup rules
 
 Delete asks with that preview, then moves the selection to the Recycle Bin and reports the freed bytes. Shift+Delete asks before permanent delete. Clicking the drive that is already the scan root returns to that root and does not start another walk.
