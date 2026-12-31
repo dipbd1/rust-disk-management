@@ -32,7 +32,7 @@ function mergePage(previous: InsightPage | null, page: InsightPage): InsightPage
 
 export async function loadLargest(set: SetFile, order: LargestOrder): Promise<void> {
   const gen = ++session.insight;
-  set({ largestPage: null });
+  set({ largestPage: null, pickedPaths: [] });
   try {
     const page = await largestFiles(0, INSIGHT_PAGE_SIZE, order.sort, order.descending);
     if (gen !== session.insight) return;
@@ -60,6 +60,7 @@ export async function loadMoreLargest(set: SetFile, get: GetFile, order: Largest
 export async function searchWhole(set: SetFile, query: string): Promise<void> {
   const gen = ++session.search;
   const needle = query.trim();
+  set({ pickedPaths: [] });
   if (!needle) {
     set({ searchPage: { total: 0, offset: 0, nodes: [] } });
     return;
@@ -92,7 +93,7 @@ export async function loadMoreSearch(set: SetFile, get: GetFile, query: string):
 export async function loadExtensions(set: SetFile): Promise<void> {
   try {
     const extensions = await extensionRollup();
-    set({ extensions, extensionTarget: null, extensionPage: null });
+    set({ extensions });
   } catch (error) {
     set({ toast: errorMessage(error) });
   }
@@ -101,7 +102,7 @@ export async function loadExtensions(set: SetFile): Promise<void> {
 export async function openExtension(set: SetFile, target: ExtensionTarget): Promise<void> {
   try {
     const page = await extensionFiles(target.extension, target.other, 0, INSIGHT_PAGE_SIZE);
-    set((state) => ({ extensionTarget: target, extensionPage: page, nodes: upsert(state.nodes, page.nodes) }));
+    set((state) => ({ extensionTarget: target, extensionPage: page, pickedPaths: [], nodes: upsert(state.nodes, page.nodes) }));
   } catch (error) {
     set({ toast: errorMessage(error) });
   }
@@ -125,7 +126,10 @@ export async function openLocated(set: SetFile, get: GetFile, node: FileNode): P
   const target = node.kind === "folder" ? node.id : node.parentId;
   if (!target) return;
   await focusNode(set, get, target);
-  if (node.kind !== "folder") set({ selectedNodeId: node.id });
+  // Rows may have been picked while the folder loaded. Those stay.
+  if (node.kind !== "folder" && get().focusedNodeId === target && get().pickedPaths.length === 0) {
+    set({ selectedNodeId: node.id, pickAnchor: node.id });
+  }
 }
 
 function growthFocus(entry: GrowthEntry): string | null {
@@ -142,10 +146,15 @@ export async function openGrowth(set: SetFile, get: GetFile, entry: GrowthEntry)
   set({ selectedNodeId: entry.path });
 }
 
-export async function loadGrowth(set: SetFile): Promise<void> {
+export async function loadGrowth(set: SetFile, get: GetFile, baseline: number): Promise<void> {
+  const scan = session.scan;
+  const gen = ++session.growth;
   try {
-    set({ growth: await growthDelta() });
+    const growth = await growthDelta(baseline);
+    if (scan !== session.scan || gen !== session.growth || !get().growth) return;
+    set({ growth });
   } catch (error) {
+    if (gen !== session.growth) return;
     set({ toast: errorMessage(error) });
   }
 }

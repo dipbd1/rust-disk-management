@@ -1,5 +1,6 @@
 import type {
   DeletePreviewItem,
+  DeleteProgress,
   DeletionLogEntry,
   DriveInfo,
   DuplicateProgress,
@@ -14,7 +15,8 @@ import type {
   ReclaimReport,
   ScanProgress,
 } from "../types/filesystem";
-import type { BinToast, RecycleReport } from "../lib/recycle";
+import type { BinToast, DeleteMethod, RecycleReport } from "../lib/recycle";
+import type { PickKeys } from "./selection";
 
 export type LeftTab =
   | "explorer"
@@ -35,6 +37,12 @@ export interface DuplicateRun extends DuplicateProgress {
   running: boolean;
 }
 
+/** The delete that is running. `total` is 0 while the bin empties. */
+export interface DeleteRun extends DeleteProgress {
+  method: DeleteMethod;
+  stopping: boolean;
+}
+
 type PreviewFields = {
   title: string;
   items: DeletePreviewItem[];
@@ -47,9 +55,9 @@ export type RecyclePrompt =
   | (PreviewFields & { kind: "reclaim"; ids: string[] })
   | (PreviewFields & { kind: "bin"; outcome?: string })
   | (PreviewFields & { kind: "duplicates"; paths: string[] })
-  | (PreviewFields & { kind: "path"; path: string });
+  | (PreviewFields & { kind: "path"; paths: string[] });
 
-export type PermanentPrompt = PreviewFields & { path: string };
+export type PermanentPrompt = PreviewFields & { paths: string[] };
 
 export type ScanStatus = "idle" | "scanning" | "ready" | "cancelled" | "error";
 
@@ -82,6 +90,9 @@ export interface FileData {
   list: FolderList | null;
   focusedNodeId: string | null;
   selectedNodeId: string | null;
+  /** Rows picked with Ctrl or Shift. Empty after a plain click, which sets only `selectedNodeId`. */
+  pickedPaths: string[];
+  pickAnchor: string | null;
   expandedIds: string[];
   graphView: GraphView | null;
   query: string;
@@ -90,6 +101,7 @@ export interface FileData {
   toast: string | BinToast | null;
   permanentPrompt: PermanentPrompt | null;
   drainingId: string | null;
+  deleteRun: DeleteRun | null;
   elevated: boolean;
   elevationPrompt: boolean;
   pendingMount: string | null;
@@ -116,17 +128,20 @@ export interface FileActions {
   rescan: () => Promise<void>;
   setQuery: (query: string) => void;
   selectNode: (id: string) => void;
+  pickNode: (node: FileNode, keys: PickKeys, rows: readonly FileNode[]) => void;
+  clearPicked: () => void;
   focusNode: (id: string) => Promise<void>;
   toggleExpanded: (id: string) => Promise<void>;
   loadMoreTree: (parentPath: string) => Promise<void>;
   loadMoreList: () => Promise<void>;
   reveal: (path: string) => Promise<void>;
   copyNodePath: (path: string) => Promise<void>;
-  requestTrash: (path: string) => void;
+  requestTrash: (paths: readonly string[]) => void;
   finishDrain: (path: string) => void;
-  requestPermanentDelete: (path: string) => void;
+  requestPermanentDelete: (paths: readonly string[]) => void;
   confirmPermanentDelete: () => Promise<void>;
   dismissConfirm: () => void;
+  stopDelete: () => Promise<void>;
   loadDeletionLog: () => Promise<void>;
   restoreDeletion: (path: string) => Promise<void>;
   openRecycleBinFolder: () => Promise<void>;
@@ -139,13 +154,14 @@ export interface FileActions {
   searchWhole: (query: string) => Promise<void>;
   loadMoreSearch: (query: string) => Promise<void>;
   loadExtensions: () => Promise<void>;
+  closeExtension: () => void;
   openExtension: (target: ExtensionTarget) => Promise<void>;
   loadMoreExtension: () => Promise<void>;
   openLocated: (node: FileNode) => Promise<void>;
   openGrowth: (entry: GrowthEntry) => Promise<void>;
   loadReclaim: () => Promise<void>;
   cancelReclaim: () => Promise<void>;
-  loadGrowth: () => Promise<void>;
+  loadGrowth: (baseline: number) => Promise<void>;
   scanFolder: () => Promise<void>;
   startDuplicates: () => Promise<void>;
   cancelDuplicates: () => Promise<void>;
@@ -169,6 +185,8 @@ export const initialData: FileData = {
   list: null,
   focusedNodeId: null,
   selectedNodeId: null,
+  pickedPaths: [],
+  pickAnchor: null,
   expandedIds: [],
   graphView: null,
   query: "",
@@ -177,6 +195,7 @@ export const initialData: FileData = {
   toast: null,
   permanentPrompt: null,
   drainingId: null,
+  deleteRun: null,
   elevated: false,
   elevationPrompt: false,
   pendingMount: null,

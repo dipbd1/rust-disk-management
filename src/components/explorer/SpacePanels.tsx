@@ -36,7 +36,7 @@ export function SearchPanel() {
         <NodePage
           nodes={page?.nodes ?? []}
           total={page?.total ?? 0}
-          empty={text.trim() ? "No matches." : "Type a name to search the whole scan."}
+          empty={text.trim() ? (page ? "No matches." : "Searching.") : "Type a name to search the whole scan."}
           onOpen={(node) => void openLocated(node)}
           onLoadMore={() => void loadMoreSearch(text)}
         />
@@ -52,6 +52,7 @@ export function TypesPanel() {
   const page = useFileStore((state) => state.extensionPage);
   const loadExtensions = useFileStore((state) => state.loadExtensions);
   const openExtension = useFileStore((state) => state.openExtension);
+  const closeExtension = useFileStore((state) => state.closeExtension);
   const loadMoreExtension = useFileStore((state) => state.loadMoreExtension);
   const openLocated = useFileStore((state) => state.openLocated);
   useEffect(() => {
@@ -62,7 +63,7 @@ export function TypesPanel() {
     const label = target.other ? "Other" : `.${target.extension}`;
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <button type="button" className="h-8 px-3 text-left text-xs text-cyan-200" onClick={() => void loadExtensions()}>
+        <button type="button" className="h-8 px-3 text-left text-xs text-cyan-200" onClick={closeExtension}>
           Back to types
         </button>
         <p className="px-3 pb-1 text-xs text-slate-400">{label}</p>

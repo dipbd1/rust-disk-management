@@ -55,6 +55,17 @@ body,
    scrollbar-width is set only on this class. The global rule above stays
    on the webkit pseudo-elements, because a scrollbar-color on * makes
    Chromium drop those rules. */
+/* Waits before it shows, so a quick delete does not flash the card. */
+.delete-progress {
+  animation: delete-progress-in 150ms 300ms backwards;
+}
+
+@keyframes delete-progress-in {
+  from {
+    opacity: 0;
+  }
+}
+
 .pane-tabs-scroll {
   scrollbar-width: none;
   overscroll-behavior-x: contain;

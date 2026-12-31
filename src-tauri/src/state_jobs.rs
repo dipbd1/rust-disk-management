@@ -52,6 +52,27 @@ impl AppState {
             .store(true, Ordering::Relaxed);
     }
 
+    /// One delete runs at a time. The flag is relaxed; the batch reads it between items.
+    pub fn begin_delete(&self) -> Result<Arc<AtomicBool>, AppError> {
+        let mut slot = lock(&self.delete);
+        if slot.is_some() {
+            return Err(AppError::Delete("another delete is still running".into()));
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *slot = Some(Arc::clone(&cancel));
+        Ok(cancel)
+    }
+
+    pub fn finish_delete(&self) {
+        *lock(&self.delete) = None;
+    }
+
+    pub fn cancel_delete(&self) {
+        if let Some(cancel) = lock(&self.delete).as_ref() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub fn finish_duplicates(&self, generation: u64, groups: Vec<DuplicateGroup>) -> bool {
         let mut session = lock(&self.session);
         if session.duplicate_generation != generation {
@@ -180,6 +201,17 @@ mod tests {
         assert!(state.duplicate_copy_paths(&picked).is_err());
         std::fs::remove_file(files.path("a")).unwrap();
         assert!(state.duplicate_copy_paths(&picked).is_err());
+    }
+
+    #[test]
+    fn a_second_delete_waits_for_the_first() {
+        let state = AppState::new();
+        let cancel = state.begin_delete().unwrap();
+        assert!(state.begin_delete().is_err());
+        state.cancel_delete();
+        assert!(cancel.load(Ordering::Relaxed));
+        state.finish_delete();
+        assert!(!state.begin_delete().unwrap().load(Ordering::Relaxed));
     }
 
     #[test]

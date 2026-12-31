@@ -1,59 +1,163 @@
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::error::AppError;
 use crate::models::{DeleteResult, DeletionMethod, RecycleBatch, RecycleFailure};
 use crate::services::deletion_log;
+use crate::services::disk_size;
 use crate::services::guard::{self, GuardMode};
 use crate::services::paths::{is_drive_root, is_reparse_point, normalize_path, ready_parent};
 use crate::state::AppState;
 
-pub fn trash_indexed(
-    state: &AppState,
-    path: &str,
-    log_dir: Option<&Path>,
-) -> Result<DeleteResult, AppError> {
-    trash_indexed_with(state, path, GuardMode::Delete, log_dir)
+/// One thing to delete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub path: String,
+    /// Delete what the folder holds and keep the folder. An item that is in use then stays by
+    /// itself instead of keeping everything beside it.
+    pub contents_only: bool,
 }
 
-/// Recycles every path it can. A failure is recorded and the rest still run, so the caller can
-/// say what moved and what stayed.
-pub fn trash_many(
+impl Target {
+    pub fn whole(path: String) -> Self {
+        Self {
+            path,
+            contents_only: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Method {
+    Trash(GuardMode),
+    Permanent,
+}
+
+/// Where a batch is. Sent before each item and once at the end.
+pub struct Step<'a> {
+    pub done: u64,
+    pub total: u64,
+    pub freed_bytes: u64,
+    pub current_path: &'a str,
+}
+
+/// Deletes everything it can. A failure is recorded and the rest still run, so the caller can
+/// say what went and what stayed. `cancel` stops it before the next item.
+pub fn delete_many(
     state: &AppState,
-    paths: &[String],
-    mode: GuardMode,
+    targets: &[Target],
+    method: Method,
     log_dir: Option<&Path>,
+    cancel: &AtomicBool,
+    mut on_step: impl FnMut(Step<'_>),
 ) -> RecycleBatch {
     let mut batch = RecycleBatch {
         freed_bytes: 0,
         results: Vec::new(),
         failures: Vec::new(),
+        cancelled: false,
     };
-    for path in outermost(paths) {
-        match trash_indexed_with(state, &path, mode, log_dir) {
+    let paths = expand(targets, method, &mut batch.failures);
+    let total = paths.len() as u64;
+    for (done, path) in paths.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            batch.cancelled = true;
+            break;
+        }
+        on_step(Step {
+            done: done as u64,
+            total,
+            freed_bytes: batch.freed_bytes,
+            current_path: path,
+        });
+        let outcome = match method {
+            Method::Trash(mode) => trash_one(state, path, mode, log_dir),
+            Method::Permanent => erase_one(state, path, log_dir),
+        };
+        match outcome {
             Ok(result) => {
                 batch.freed_bytes = batch.freed_bytes.saturating_add(result.freed_bytes);
                 batch.results.push(result);
             }
             Err(err) => batch.failures.push(RecycleFailure {
-                path,
+                path: path.clone(),
                 reason: failure_reason(err),
             }),
         }
     }
+    on_step(Step {
+        done: (batch.results.len() + batch.failures.len()) as u64,
+        total,
+        freed_bytes: batch.freed_bytes,
+        current_path: "",
+    });
+    keep_last_totals(&mut batch.results);
     batch
 }
 
+/// Targets as single items, with the contents of `contents_only` folders listed from the drive.
+fn expand(targets: &[Target], method: Method, failures: &mut Vec<RecycleFailure>) -> Vec<String> {
+    let mut paths = Vec::new();
+    for target in outermost(targets) {
+        if !target.contents_only {
+            paths.push(target.path);
+            continue;
+        }
+        match folder_items(&target.path, method) {
+            Ok(items) => paths.extend(items),
+            Err(err) => failures.push(RecycleFailure {
+                path: target.path,
+                reason: failure_reason(err),
+            }),
+        }
+    }
+    paths
+}
+
+fn folder_items(path: &str, method: Method) -> Result<Vec<String>, AppError> {
+    let mode = match method {
+        Method::Trash(mode) => mode,
+        Method::Permanent => GuardMode::Delete,
+    };
+    let path = deletable_path(path, mode)?;
+    let failed = |err: std::io::Error| match err.kind() {
+        std::io::ErrorKind::NotFound => AppError::NotFound(path.clone()),
+        _ => AppError::Trash(err.to_string()),
+    };
+    // A link's contents belong to the folder it points at.
+    if is_reparse_point(&std::fs::symlink_metadata(&path).map_err(failed)?) {
+        return Err(AppError::Trash("It is a link to another folder.".into()));
+    }
+    let mut items = Vec::new();
+    for entry in std::fs::read_dir(&path).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        items.push(normalize_path(&entry.path().to_string_lossy()));
+    }
+    Ok(items)
+}
+
+/// Every result carries the new totals of its parents. Only the last total of each parent is
+/// still true after the batch, so the others are dropped before they are sent.
+fn keep_last_totals(results: &mut [DeleteResult]) {
+    let mut seen: HashSet<String> = HashSet::new();
+    for result in results.iter_mut().rev() {
+        result
+            .ancestors
+            .retain(|ancestor| seen.insert(ancestor.path.clone()));
+    }
+}
+
 /// Drops repeats and paths inside another selected path. Moving the outer folder moves them too.
-fn outermost(paths: &[String]) -> Vec<String> {
-    let keys: Vec<String> = paths
+fn outermost(targets: &[Target]) -> Vec<Target> {
+    let keys: Vec<String> = targets
         .iter()
-        .map(|path| normalize_path(path).to_lowercase())
+        .map(|target| normalize_path(&target.path).to_lowercase())
         .collect();
     let selected: HashSet<&str> = keys.iter().map(String::as_str).collect();
     let mut kept: HashSet<&str> = HashSet::new();
     let mut out = Vec::new();
-    for (path, key) in paths.iter().zip(&keys) {
+    for (target, key) in targets.iter().zip(&keys) {
         let mut outer = ready_parent(key);
         while let Some(dir) = outer {
             if selected.contains(dir) {
@@ -62,7 +166,7 @@ fn outermost(paths: &[String]) -> Vec<String> {
             outer = ready_parent(dir);
         }
         if outer.is_none() && kept.insert(key) {
-            out.push(path.clone());
+            out.push(target.clone());
         }
     }
     out
@@ -89,18 +193,24 @@ fn trash_reason(path: &str, err: &trash::Error) -> String {
 fn failure_reason(err: AppError) -> String {
     match err {
         AppError::NotFound(_) => "It is no longer there.".into(),
-        AppError::Trash(reason) => reason,
+        AppError::Trash(reason) | AppError::Delete(reason) => reason,
+        AppError::Protected(_) | AppError::DriveRoot(_) => {
+            "Windows or an installed program needs it, so it is not deleted here.".into()
+        }
         other => other.to_string(),
     }
 }
 
-pub fn permanent_delete(
+fn erase_one(
     state: &AppState,
     path: &str,
     log_dir: Option<&Path>,
 ) -> Result<DeleteResult, AppError> {
     let path = deletable_path(path, GuardMode::Delete)?;
-    let fallback = existing_file_len(&path).map_err(|err| AppError::Delete(err.to_string()))?;
+    let fallback = existing_size(&path).map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound => AppError::NotFound(path.clone()),
+        _ => AppError::Delete(err.to_string()),
+    })?;
     erase_path(&path)?;
     let result = patch_index(state, &path, fallback)?;
     note_log(
@@ -112,14 +222,14 @@ pub fn permanent_delete(
     Ok(result)
 }
 
-fn trash_indexed_with(
+fn trash_one(
     state: &AppState,
     path: &str,
     mode: GuardMode,
     log_dir: Option<&Path>,
 ) -> Result<DeleteResult, AppError> {
     let path = deletable_path(path, mode)?;
-    let fallback = existing_file_len(&path).map_err(|err| match err.kind() {
+    let fallback = existing_size(&path).map_err(|err| match err.kind() {
         std::io::ErrorKind::NotFound => AppError::NotFound(path.clone()),
         _ => AppError::Trash(err.to_string()),
     })?;
@@ -157,10 +267,11 @@ fn note_log(dir: Option<&Path>, path: &str, size_bytes: u64, method: DeletionMet
     let _ = deletion_log::append(dir, path, size_bytes, method);
 }
 
-fn existing_file_len(path: &str) -> Result<u64, std::io::Error> {
+/// Space on disk of a file the scan did not see. A folder counts as nothing.
+fn existing_size(path: &str) -> Result<u64, std::io::Error> {
     let meta = std::fs::symlink_metadata(path)?;
     if meta.file_type().is_file() {
-        Ok(meta.len())
+        Ok(disk_size::on_disk(path).unwrap_or(meta.len()))
     } else {
         Ok(0)
     }
@@ -181,7 +292,18 @@ fn erase_path(path: &str) -> Result<(), AppError> {
     } else {
         std::fs::remove_file(path)
     };
-    removed.map_err(|err| AppError::Delete(err.to_string()))
+    removed.map_err(|err| AppError::Delete(erase_reason(&err)))
+}
+
+fn erase_reason(err: &std::io::Error) -> String {
+    const SHARING_VIOLATION: i32 = 32;
+    match err.raw_os_error() {
+        Some(SHARING_VIOLATION) => {
+            "It is in use by another program, or holds a file that is. Part of a folder may be gone."
+                .into()
+        }
+        _ => err.to_string(),
+    }
 }
 
 fn patch_index(state: &AppState, path: &str, fallback: u64) -> Result<DeleteResult, AppError> {
@@ -197,137 +319,5 @@ fn patch_index(state: &AppState, path: &str, fallback: u64) -> Result<DeleteResu
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn refuses_drive_roots() {
-        let err = deletable_path("C:\\", GuardMode::Delete).unwrap_err();
-        assert!(matches!(err, AppError::DriveRoot(_)));
-        let err = deletable_path("c:/", GuardMode::Delete).unwrap_err();
-        assert!(matches!(err, AppError::DriveRoot(_)));
-    }
-
-    #[test]
-    fn delete_mode_refuses_windows_and_program_files() {
-        assert!(matches!(
-            deletable_path("C:\\Windows\\System32\\notepad.exe", GuardMode::Delete),
-            Err(AppError::Protected(_))
-        ));
-        assert!(matches!(
-            deletable_path("C:\\Windows\\Temp\\a.tmp", GuardMode::Delete),
-            Err(AppError::Protected(_))
-        ));
-        assert!(matches!(
-            deletable_path("C:\\Program Files\\App\\file.txt", GuardMode::Delete),
-            Err(AppError::Protected(_))
-        ));
-        assert!(matches!(
-            deletable_path("C:\\Program Files (x86)\\App\\file.txt", GuardMode::Delete),
-            Err(AppError::Protected(_))
-        ));
-    }
-
-    #[test]
-    fn delete_mode_allows_user_paths() {
-        assert_eq!(
-            deletable_path("C:\\Users\\me\\Downloads\\big.iso", GuardMode::Delete).unwrap(),
-            "C:\\Users\\me\\Downloads\\big.iso"
-        );
-    }
-
-    #[test]
-    fn reclaim_mode_allows_named_windows_caches() {
-        assert_eq!(
-            deletable_path("C:\\Windows\\Temp\\a.tmp", GuardMode::Reclaim).unwrap(),
-            "C:\\Windows\\Temp\\a.tmp"
-        );
-        assert!(matches!(
-            deletable_path("C:\\Windows\\System32\\notepad.exe", GuardMode::Reclaim),
-            Err(AppError::Protected(_))
-        ));
-    }
-
-    #[test]
-    fn refuses_empty_path() {
-        assert!(matches!(
-            deletable_path("", GuardMode::Delete),
-            Err(AppError::Delete(_))
-        ));
-    }
-
-    #[test]
-    fn paths_inside_another_selected_path_are_dropped() {
-        let paths = [
-            "C:\\dev\\cache\\pkg\\node_modules",
-            "C:\\dev\\cache",
-            "C:\\dev\\cache-two",
-            "c:/DEV/Cache/a.bin",
-            "C:\\dev\\cache",
-        ]
-        .map(String::from);
-        assert_eq!(outermost(&paths), ["C:\\dev\\cache", "C:\\dev\\cache-two"]);
-    }
-
-    /// Uses the real Recycle Bin, with a throwaway folder made for the test.
-    #[test]
-    fn a_batch_continues_past_a_failure_and_reports_both() {
-        let dir = std::env::temp_dir().join(format!("lsm-batch-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let first = dir.join("first.tmp");
-        let last = dir.join("last.tmp");
-        std::fs::write(&first, [0u8; 3]).unwrap();
-        std::fs::write(&last, [0u8; 4]).unwrap();
-        let text = |path: &std::path::Path| path.to_string_lossy().to_string();
-        let paths = [
-            text(&first),
-            text(&dir.join("missing.tmp")),
-            "C:\\Windows\\System32\\notepad.exe".to_string(),
-            text(&last),
-        ];
-        let batch = trash_many(&AppState::new(), &paths, GuardMode::Duplicates, None);
-        assert_eq!(batch.freed_bytes, 7);
-        assert_eq!(batch.results.len(), 2);
-        assert!(!first.exists() && !last.exists());
-        let failed: Vec<&str> = batch
-            .failures
-            .iter()
-            .map(|item| item.path.as_str())
-            .collect();
-        assert_eq!(failed, [paths[1].as_str(), paths[2].as_str()]);
-        assert_eq!(batch.failures[0].reason, "It is no longer there.");
-        let _ = std::fs::remove_dir_all(&dir);
-        // Take only this test's files back out of the bin.
-        let ours = trash::os_limited::list()
-            .unwrap()
-            .into_iter()
-            .filter(|item| item.original_parent == dir);
-        trash::os_limited::purge_all(ours).unwrap();
-    }
-
-    #[test]
-    fn a_folder_with_an_open_file_stays_and_says_why() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let dir = std::env::temp_dir().join(format!("lsm-locked-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("free.tmp"), [0u8; 3]).unwrap();
-        let held = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .share_mode(0)
-            .open(dir.join("held.tmp"))
-            .unwrap();
-        let path = dir.to_string_lossy().to_string();
-        let batch = trash_many(&AppState::new(), &[path], GuardMode::Reclaim, None);
-        assert!(batch.results.is_empty());
-        assert!(dir.join("free.tmp").exists() && dir.join("held.tmp").exists());
-        let reason = &batch.failures[0].reason;
-        assert!(
-            reason.contains("in use") && !reason.contains('{'),
-            "{reason}"
-        );
-        drop(held);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}
+#[path = "deletion_tests.rs"]
+mod tests;

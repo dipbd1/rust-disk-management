@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ConfirmDelete } from "./components/explorer/ConfirmDelete";
+import { DeleteProgressCard } from "./components/explorer/DeleteProgressCard";
 import { RecycleConfirm } from "./components/explorer/RecycleConfirm";
 import { RecycleReportDialog } from "./components/explorer/RecycleReportDialog";
 import { Toast } from "./components/explorer/Toast";
@@ -8,6 +9,7 @@ import { ElevationPrompt } from "./components/layout/ElevationPrompt";
 import { SplitWorkspace } from "./components/layout/SplitWorkspace";
 import { TopDriveBar } from "./components/layout/TopDriveBar";
 import { UpdatePrompt } from "./components/layout/UpdatePrompt";
+import { selectionOf } from "./store/selection";
 import { useFileStore } from "./store/useFileStore";
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -25,12 +27,15 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Delete" || isTypingTarget(event.target)) return;
+      if (isTypingTarget(event.target)) return;
       const state = useFileStore.getState();
-      if (!state.selectedNodeId || state.permanentPrompt || state.recyclePrompt) return;
+      if (state.permanentPrompt || state.recyclePrompt) return;
+      if (event.key === "Escape") state.clearPicked();
+      if (event.key !== "Delete") return;
       event.preventDefault();
-      if (event.shiftKey) state.requestPermanentDelete(state.selectedNodeId);
-      else state.requestTrash(state.selectedNodeId);
+      const selection = selectionOf(state);
+      if (event.shiftKey) state.requestPermanentDelete(selection);
+      else state.requestTrash(selection);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -46,6 +51,7 @@ export default function App() {
       <ConfirmDelete />
       <RecycleConfirm />
       <RecycleReportDialog />
+      <DeleteProgressCard />
       <Toast />
     </div>
   );

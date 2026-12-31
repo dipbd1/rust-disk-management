@@ -1,4 +1,4 @@
-import type { DriveInfo } from "../types/filesystem";
+import type { DriveInfo, FileNode } from "../types/filesystem";
 import { sharePercent } from "./scale";
 
 export function formatBytes(bytes: number): string {
@@ -8,6 +8,14 @@ export function formatBytes(bytes: number): string {
   const value = bytes / 1024 ** power;
   const digits = power === 0 || value >= 10 ? 0 : 1;
   return `${value.toFixed(digits)} ${units[power]}`;
+}
+
+/** Row tooltip. Names both sizes when they differ by more than the last cluster of each file. */
+export function nodeTitle(node: FileNode): string {
+  const disk = formatBytes(node.sizeBytes);
+  const length = formatBytes(node.fileBytes);
+  if (disk === length) return node.path;
+  return `${node.path}\n${disk} on disk, ${length} file size`;
 }
 
 export function formatDuration(elapsedMs: number): string {

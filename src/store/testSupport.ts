@@ -9,6 +9,8 @@ export function fileNode(path: string, sizeBytes = 10): FileNode {
     kind: "file",
     category: "other",
     sizeBytes,
+    fileBytes: sizeBytes,
+    cloudOnly: false,
     childCount: 0,
     percentOfParent: 0,
   };
@@ -23,5 +25,6 @@ export function batchOf(moved: string[], failed: string[] = []): RecycleBatch {
     freedBytes: moved.length * 10,
     results: moved.map((removedPath) => ({ freedBytes: 10, removedPath, ancestors: [] })),
     failures: failed.map((path) => ({ path, reason: "in use" })),
+    cancelled: false,
   };
 }

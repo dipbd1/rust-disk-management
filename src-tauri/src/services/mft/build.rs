@@ -1,14 +1,26 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
-use super::Table;
+use super::{Rec, Table};
 use crate::error::AppError;
 use crate::limits::{PROGRESS_PREVIEW, SATELLITE_CHILDREN, SATELLITE_PARENTS};
 use crate::models::{FileCategory, FileNode, NodeKind, SatellitePreview, ScanProgress};
 use crate::services::category::classify;
-use crate::services::index::ScanIndex;
+use crate::services::index::{ScanIndex, Sizes};
+use crate::services::listing::join_child;
 use crate::services::paths::ready_file_name;
 use crate::services::preview::snapshot;
+
+impl Rec {
+    /// A folder has only its running total until the read ends.
+    fn shown_sizes(&self) -> Sizes {
+        if self.is_dir {
+            Sizes::same(self.rolled)
+        } else {
+            self.sizes
+        }
+    }
+}
 
 impl Table {
     pub(super) fn finish(
@@ -80,19 +92,13 @@ impl Table {
             if groups.len() >= SATELLITE_PARENTS {
                 break;
             }
-            let (is_dir, skip, reparse, name, parent_size) = {
+            let (is_dir, skip, link, name, parent_size) = {
                 let Some(rec) = self.records.get(id) else {
                     continue;
                 };
-                (
-                    rec.is_dir,
-                    rec.skip,
-                    rec.reparse,
-                    rec.name.clone(),
-                    rec.rolled,
-                )
+                (rec.is_dir, rec.skip, rec.link, rec.name.clone(), rec.rolled)
             };
-            if !is_dir || skip || reparse {
+            if !is_dir || skip || link {
                 continue;
             }
             let Some(kids) = self.children.get(id).cloned() else {
@@ -127,7 +133,7 @@ impl Table {
     fn materialize(&self, root: &str, generation: u64) -> Result<ScanIndex, AppError> {
         let mut index = ScanIndex::new(generation);
         index.reserve(self.records.len());
-        index.insert_ready(root.to_string(), true, 0)?;
+        index.insert_ready(root.to_string(), true, Sizes::default())?;
         let Some(root_number) = self.root_number else {
             index.sort_children();
             return Ok(index);
@@ -152,9 +158,9 @@ impl Table {
                 continue;
             }
             let path = join_child(&parent_path, &rec.name);
-            index.insert_ready(path.clone(), rec.is_dir, rec.own)?;
+            index.insert_ready(path.clone(), rec.is_dir, rec.sizes)?;
             if rec.is_dir
-                && !rec.reparse
+                && !rec.link
                 && let Some(list) = kids.get(&id)
             {
                 for child in list {
@@ -172,7 +178,7 @@ impl Table {
             ready_file_name(root),
             None,
             true,
-            self.root_rolled,
+            Sizes::same(self.root_rolled),
             self.root_folders + self.root_files,
             self.root_folders,
             self.root_files,
@@ -188,7 +194,7 @@ impl Table {
             &rec.name,
             Some(root.to_string()),
             rec.is_dir,
-            rec.rolled,
+            rec.shown_sizes(),
             rec.child_count,
             rec.folder_count,
             rec.file_count,
@@ -204,7 +210,7 @@ impl Table {
             &rec.name,
             Some(parent_path.to_string()),
             rec.is_dir,
-            rec.rolled,
+            rec.shown_sizes(),
             rec.child_count,
             rec.folder_count,
             rec.file_count,
@@ -212,7 +218,7 @@ impl Table {
         ))
     }
 
-    fn path_of(&self, id: u64, root: &str) -> Option<String> {
+    pub(super) fn path_of(&self, id: u64, root: &str) -> Option<String> {
         let mut names = Vec::new();
         let mut cur = id;
         for _ in 0..512 {
@@ -242,7 +248,7 @@ fn file_node(
     name: &str,
     parent_id: Option<String>,
     is_dir: bool,
-    size: u64,
+    sizes: Sizes,
     child_count: u64,
     folder_count: u64,
     file_count: u64,
@@ -261,9 +267,11 @@ fn file_node(
         category: if is_dir {
             FileCategory::Folder
         } else {
-            classify(name, false, size)
+            classify(name, false, sizes.disk)
         },
-        size_bytes: size,
+        size_bytes: sizes.disk,
+        file_bytes: sizes.file,
+        cloud_only: sizes.cloud_only,
         child_count,
         folder_count,
         file_count,
@@ -276,13 +284,5 @@ fn percent(size: u64, parent: u64) -> f32 {
         0.0
     } else {
         (size as f64 / parent as f64) as f32
-    }
-}
-
-fn join_child(parent: &str, name: &str) -> String {
-    if parent.ends_with('\\') {
-        format!("{parent}{name}")
-    } else {
-        format!("{parent}\\{name}")
     }
 }

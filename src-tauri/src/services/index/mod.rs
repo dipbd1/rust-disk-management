@@ -11,13 +11,40 @@ mod view;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct NodeId(u32);
 
+/// What one entry takes on the drive, and how long the file says it is. They differ for
+/// compressed, sparse, and cloud-only files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sizes {
+    pub disk: u64,
+    pub file: u64,
+    /// The contents are in the cloud and Windows downloads them when the file is opened.
+    pub cloud_only: bool,
+}
+
+impl Sizes {
+    /// Both sizes the same, as for an ordinary file.
+    pub fn same(bytes: u64) -> Self {
+        Self {
+            disk: bytes,
+            file: bytes,
+            cloud_only: false,
+        }
+    }
+}
+
 struct NodeRecord {
     name: String,
     path: String,
     parent: Option<NodeId>,
     kind: NodeKind,
     category: FileCategory,
+    /// Space on disk. Every total, order, and percentage uses this one.
     size_bytes: u64,
+    /// File length. A folder holds the sum of its files.
+    file_bytes: u64,
+    cloud_only: bool,
+    /// False once the node was removed. Its slot in the arena stays.
+    live: bool,
     children: Vec<NodeId>,
     child_count: u64,
 }
@@ -55,6 +82,14 @@ impl ScanIndex {
             .map(|id| self.nodes[id.0 as usize].size_bytes)
     }
 
+    #[cfg(test)]
+    pub fn file_size_of(&self, path: &str) -> Option<u64> {
+        let path = normalize_path(path);
+        self.by_path
+            .get(&path)
+            .map(|id| self.nodes[id.0 as usize].file_bytes)
+    }
+
     pub fn reserve(&mut self, extra: usize) {
         self.nodes.reserve(extra);
         self.by_path.reserve(extra);
@@ -64,7 +99,7 @@ impl ScanIndex {
     /// The scanner uses [`Self::insert_ready`] so this stays for callers that still have a raw path.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn insert(&mut self, path: &str, is_dir: bool, size_bytes: u64) -> Result<(), AppError> {
-        self.insert_ready(normalize_path(path), is_dir, size_bytes)
+        self.insert_ready(normalize_path(path), is_dir, Sizes::same(size_bytes))
     }
 
     /// Insert a path that is already normalized. Does not parse it again.
@@ -72,7 +107,7 @@ impl ScanIndex {
         &mut self,
         path: String,
         is_dir: bool,
-        size_bytes: u64,
+        sizes: Sizes,
     ) -> Result<(), AppError> {
         if path.is_empty() {
             return Err(AppError::Scan("empty path".into()));
@@ -96,8 +131,11 @@ impl ScanIndex {
             } else {
                 NodeKind::File
             },
-            category: classify(&name, is_dir, size_bytes),
-            size_bytes,
+            category: classify(&name, is_dir, sizes.disk),
+            size_bytes: sizes.disk,
+            file_bytes: sizes.file,
+            cloud_only: sizes.cloud_only,
+            live: true,
             children: Vec::new(),
             child_count: 0,
         });
@@ -110,8 +148,8 @@ impl ScanIndex {
         if self.root.is_none() {
             self.root = Some(id);
         }
-        if size_bytes > 0 {
-            self.bubble(id, size_bytes);
+        if sizes.disk > 0 || sizes.file > 0 {
+            self.bubble(id, sizes);
         }
         self.revision = self.revision.wrapping_add(1);
         Ok(())
@@ -130,12 +168,13 @@ impl ScanIndex {
         }
     }
 
-    /// Subtract `size_bytes` through ancestors. Nearest parent is first.
+    /// Subtract both sizes through ancestors. Nearest parent is first.
     pub fn remove_path(&mut self, path: &str) -> Result<crate::models::DeleteResult, AppError> {
         let path = normalize_path(path);
         let id = self.lookup(&path)?;
         self.revision = self.revision.wrapping_add(1);
         let freed = self.nodes[id.0 as usize].size_bytes;
+        let length = self.nodes[id.0 as usize].file_bytes;
         let parent = self.nodes[id.0 as usize].parent;
         if let Some(pid) = parent {
             let parent_node = &mut self.nodes[pid.0 as usize];
@@ -145,10 +184,11 @@ impl ScanIndex {
         let mut ancestor_ids = Vec::new();
         let mut current = parent;
         while let Some(pid) = current {
-            self.nodes[pid.0 as usize].size_bytes =
-                self.nodes[pid.0 as usize].size_bytes.saturating_sub(freed);
+            let node = &mut self.nodes[pid.0 as usize];
+            node.size_bytes = node.size_bytes.saturating_sub(freed);
+            node.file_bytes = node.file_bytes.saturating_sub(length);
             ancestor_ids.push(pid);
-            current = self.nodes[pid.0 as usize].parent;
+            current = node.parent;
         }
         self.forget(id);
         let mut sort_at = parent;
@@ -180,12 +220,13 @@ impl ScanIndex {
             .ok_or_else(|| AppError::NotFound(path.to_string()))
     }
 
-    fn bubble(&mut self, id: NodeId, bytes: u64) {
+    fn bubble(&mut self, id: NodeId, sizes: Sizes) {
         let mut current = self.nodes[id.0 as usize].parent;
         while let Some(pid) = current {
-            self.nodes[pid.0 as usize].size_bytes =
-                self.nodes[pid.0 as usize].size_bytes.saturating_add(bytes);
-            current = self.nodes[pid.0 as usize].parent;
+            let node = &mut self.nodes[pid.0 as usize];
+            node.size_bytes = node.size_bytes.saturating_add(sizes.disk);
+            node.file_bytes = node.file_bytes.saturating_add(sizes.file);
+            current = node.parent;
         }
     }
 
@@ -197,6 +238,7 @@ impl ScanIndex {
             let path = self.nodes[current.0 as usize].path.clone();
             self.by_path.remove(&path);
             self.nodes[current.0 as usize].child_count = 0;
+            self.nodes[current.0 as usize].live = false;
         }
         if self.root == Some(id) {
             self.root = None;
@@ -204,16 +246,11 @@ impl ScanIndex {
     }
 
     fn sort_node(&mut self, id: NodeId) {
-        let mut ranked: Vec<(u64, String, NodeId)> = self.nodes[id.0 as usize]
-            .children
-            .iter()
-            .map(|cid| {
-                let node = &self.nodes[cid.0 as usize];
-                (node.size_bytes, node.name.clone(), *cid)
-            })
-            .collect();
-        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        self.nodes[id.0 as usize].children = ranked.into_iter().map(|(_, _, cid)| cid).collect();
+        // Taken out so the comparison can borrow the other nodes. A batch delete sorts the same
+        // folder once per item, so this must not copy names.
+        let mut children = std::mem::take(&mut self.nodes[id.0 as usize].children);
+        children.sort_by(|a, b| self.cmp_desc(*a, *b));
+        self.nodes[id.0 as usize].children = children;
     }
 }
 
@@ -241,6 +278,31 @@ mod tests {
         assert_eq!(index.size_of("C:\\data"), Some(45));
         assert_eq!(index.size_of("C:\\data\\a"), Some(40));
         assert_eq!(index.size_of("C:\\data\\b"), Some(5));
+    }
+
+    #[test]
+    fn folders_total_space_on_disk_and_file_length_separately() {
+        let mut index = sample();
+        let cloud = Sizes {
+            disk: 0,
+            file: 500,
+            cloud_only: true,
+        };
+        index
+            .insert_ready("C:\\data\\a\\cloud.bin".into(), false, cloud)
+            .unwrap();
+        assert_eq!(index.size_of("C:\\data\\a"), Some(40));
+        assert_eq!(index.file_size_of("C:\\data\\a"), Some(540));
+        assert_eq!(index.file_size_of("C:\\data"), Some(545));
+        let page = index
+            .children_page("C:\\data\\a", 0, 10, Some("cloud"))
+            .unwrap();
+        assert!(page.nodes[0].cloud_only);
+        assert_eq!(page.nodes[0].size_bytes, 0);
+        assert_eq!(page.nodes[0].file_bytes, 500);
+        let deleted = index.remove_path("C:\\data\\a\\cloud.bin").unwrap();
+        assert_eq!(deleted.freed_bytes, 0);
+        assert_eq!(index.file_size_of("C:\\data"), Some(45));
     }
 
     #[test]

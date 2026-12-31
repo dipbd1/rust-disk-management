@@ -1,11 +1,13 @@
+import type { MouseEvent } from "react";
 import { categoryTextClass, nodeGlyph } from "../../lib/colors";
-import { formatBytes } from "../../lib/format";
+import { nodeTitle } from "../../lib/format";
 import { SATELLITE_CHILDREN, SATELLITE_PARENTS } from "../../lib/limits";
 import { sharePercent } from "../../lib/scale";
 import type { FileNode } from "../../types/filesystem";
 import { useFileStore } from "../../store/useFileStore";
 import { useVisualizerStore } from "../visualizer/visualizerState";
 import { NodeContextMenu } from "./NodeContextMenu";
+import { SizeCell } from "./SizeCell";
 
 const SCAN_WAIT = "Scanning in progress. Please wait.";
 
@@ -15,6 +17,8 @@ interface ExplorerRowProps {
   selected: boolean;
   expanded: boolean;
   showChevron: boolean;
+  /** The rows on screen, for a Shift range. */
+  rows: () => FileNode[];
 }
 
 function matches(node: FileNode, id: string | null | undefined): boolean {
@@ -40,8 +44,9 @@ function sameLevel(node: FileNode): boolean {
   return false;
 }
 
-export function ExplorerRow({ node, depth, selected, expanded, showChevron }: ExplorerRowProps) {
+export function ExplorerRow({ node, depth, selected, expanded, showChevron, rows }: ExplorerRowProps) {
   const selectNode = useFileStore((state) => state.selectNode);
+  const pickNode = useFileStore((state) => state.pickNode);
   const focusNode = useFileStore((state) => state.focusNode);
   const toggleExpanded = useFileStore((state) => state.toggleExpanded);
   const width = `${sharePercent(node.percentOfParent)}%`;
@@ -55,7 +60,11 @@ export function ExplorerRow({ node, depth, selected, expanded, showChevron }: Ex
     void focusNode(node.id);
   };
 
-  const selectInPlace = () => {
+  const selectInPlace = (event: MouseEvent) => {
+    if (event.ctrlKey || event.shiftKey) {
+      pickNode(node, { ctrl: event.ctrlKey, shift: event.shiftKey }, rows());
+      return;
+    }
     if (node.kind !== "folder" && node.kind !== "file") {
       selectNode(node.id);
       return;
@@ -75,13 +84,15 @@ export function ExplorerRow({ node, depth, selected, expanded, showChevron }: Ex
       <div
         role="row"
         tabIndex={0}
-        title={node.path}
+        title={nodeTitle(node)}
         aria-selected={selected}
         aria-expanded={showChevron ? expanded : undefined}
         className={`flex h-8 cursor-pointer items-center gap-2 pr-2 text-sm select-none ${selected ? "bg-cyan-400/15" : "hover:bg-white/5"}`}
         style={{ paddingLeft: 8 + depth * 14 }}
         onClick={selectInPlace}
-        onDoubleClick={openNode}
+        onDoubleClick={(event) => {
+          if (!event.ctrlKey && !event.shiftKey) openNode();
+        }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.target !== event.currentTarget) return;
           openNode();
@@ -108,7 +119,7 @@ export function ExplorerRow({ node, depth, selected, expanded, showChevron }: Ex
         <span className="h-1 w-12 shrink-0 overflow-hidden rounded bg-white/10">
           <span className="block h-full bg-cyan-300/80" style={{ width }} />
         </span>
-        <span className="w-16 shrink-0 text-right text-xs text-slate-400 tabular-nums">{formatBytes(node.sizeBytes)}</span>
+        <SizeCell node={node} />
       </div>
     </NodeContextMenu>
   );

@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::error::AppError;
 use crate::limits::{RECLAIM_DOWNLOAD_AGE_DAYS, RECLAIM_DOWNLOAD_MIN_BYTES};
 use crate::models::{ReclaimReport, ReclaimRow, ReclaimTier, RecycleBinStatus};
+use crate::services::deletion::Target;
 use crate::services::guard::{self, GuardMode};
 #[cfg(test)]
 use crate::services::index::ScanIndex;
@@ -32,15 +33,17 @@ pub fn report_from(facts: &[NodeFact], recycle_bin: RecycleBinStatus) -> Reclaim
 
 #[cfg(test)]
 pub fn recycle_paths(index: &ScanIndex, ids: &[String]) -> Result<Vec<String>, AppError> {
-    recycle_paths_from(&snapshot(index), ids)
+    let targets = recycle_targets(&snapshot(index), ids)?;
+    Ok(targets.into_iter().map(|target| target.path).collect())
 }
 
-pub fn recycle_paths_from(facts: &[NodeFact], ids: &[String]) -> Result<Vec<String>, AppError> {
+/// What to recycle for these rows, worked out again from the scan and not taken from the caller.
+pub fn recycle_targets(facts: &[NodeFact], ids: &[String]) -> Result<Vec<Target>, AppError> {
     if ids.is_empty() {
         return Err(AppError::Reclaim("nothing to recycle".into()));
     }
     let rows = quiet_rows(facts);
-    let mut paths = Vec::new();
+    let mut targets: Vec<Target> = Vec::new();
     for id in ids {
         let Some(row) = rows.iter().find(|row| row.id == id.as_str()) else {
             return Err(AppError::Reclaim(format!("unknown reclaim item {id}")));
@@ -55,15 +58,23 @@ pub fn recycle_paths_from(facts: &[NodeFact], ids: &[String]) -> Result<Vec<Stri
             if is_drive_root(path) || guard::is_refused(path, GuardMode::Reclaim) {
                 return Err(AppError::Protected(path.clone()));
             }
-            if !paths.iter().any(|existing| existing == path) {
-                paths.push(path.clone());
+            if !targets.iter().any(|existing| existing.path == *path) {
+                targets.push(Target {
+                    path: path.clone(),
+                    contents_only: is_temp_row(&row.id),
+                });
             }
         }
     }
-    if paths.is_empty() {
+    if targets.is_empty() {
         return Err(AppError::Reclaim("nothing to recycle".into()));
     }
-    Ok(paths)
+    Ok(targets)
+}
+
+/// Programs expect the Temp folder to exist, and some always have a file open in it.
+fn is_temp_row(id: &str) -> bool {
+    id.starts_with("user-temp:") || id.starts_with("windows-temp:")
 }
 
 fn quiet_rows(facts: &[NodeFact]) -> Vec<ReclaimRow> {

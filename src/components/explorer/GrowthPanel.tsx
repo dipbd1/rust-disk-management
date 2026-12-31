@@ -4,7 +4,7 @@ import { formatBytes } from "../../lib/format";
 import { useFileStore } from "../../store/useFileStore";
 import type { GrowthEntry } from "../../types/filesystem";
 import { GrowthRow } from "./GrowthRow";
-import { buildGrowthRows, signedBytes, type GrowthOrder, type GrowthSort } from "./growthSort";
+import { buildGrowthRows, signedBytes, snapshotLabel, type GrowthOrder, type GrowthSort } from "./growthSort";
 
 const NO_ENTRIES: GrowthEntry[] = [];
 
@@ -31,6 +31,7 @@ export function GrowthPanel() {
   const growth = useFileStore((state) => state.growth);
   const scanStatus = useFileStore((state) => state.scanStatus);
   const selectedNodeId = useFileStore((state) => state.selectedNodeId);
+  const loadGrowth = useFileStore((state) => state.loadGrowth);
   const openGrowth = useFileStore((state) => state.openGrowth);
   const [order, setOrder] = useState<GrowthOrder>({ sort: "growth", descending: true });
   const entries = growth?.entries ?? NO_ENTRIES;
@@ -79,6 +80,23 @@ export function GrowthPanel() {
             · {formatBytes(growth.totalBytes)} now · was {formatBytes(growth.previousTotal)}
           </span>
         </p>
+        <label className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
+          Compared with
+          <select
+            className="h-6 min-w-0 flex-1 rounded border border-white/10 bg-slate-900 px-1 text-xs text-slate-200 outline-none focus:border-cyan-300/50"
+            value={growth.baselineMs ?? 0}
+            onChange={(event) => void loadGrowth(Number(event.target.value))}
+          >
+            {growth.snapshots.map((snap) => (
+              <option key={snap.takenMs} value={snap.takenMs}>
+                {snapshotLabel(snap)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {growth.byLength ? (
+          <p className="mt-1 text-[11px] text-slate-500">That scan saved file sizes, not space on disk, so this comparison uses file sizes.</p>
+        ) : null}
         <p className="mt-0.5 text-[11px] text-slate-500">
           {countPhrase(folders, "folder", "folders")} · {countPhrase(files, "file", "files")}
         </p>
@@ -105,7 +123,7 @@ export function GrowthPanel() {
       ) : null}
       <div ref={parentRef} className="min-h-0 flex-1 overflow-auto">
         {entries.length === 0 ? (
-          <p className="px-3 text-sm text-slate-500">Nothing grew in the saved snapshot.</p>
+          <p className="px-3 text-sm text-slate-500">Nothing grew since that scan.</p>
         ) : (
           <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((item) => {

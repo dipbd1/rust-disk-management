@@ -7,6 +7,7 @@ import { GrowthPanel } from "../explorer/GrowthPanel";
 import { PaneTabs } from "../explorer/PaneTabs";
 import { ReclaimPanel } from "../explorer/ReclaimPanel";
 import { LargestPanel } from "../explorer/LargestPanel";
+import { SelectionBar } from "../explorer/SelectionBar";
 import { SearchPanel, TypesPanel } from "../explorer/SpacePanels";
 import { VirtualFileTree } from "../explorer/VirtualFileTree";
 import { useFileStore } from "../../store/useFileStore";
@@ -93,6 +94,7 @@ export function SplitWorkspace() {
           style={{ flex: inspectorCollapsed ? "1 1 0%" : `${1 - detailsRatio} 1 0%` }}
         >
           <PaneTabs />
+          <SelectionBar />
           <div className="flex min-h-0 flex-1 flex-col">
             {leftTab === "explorer" ? <VirtualFileTree /> : null}
             {leftTab === "largest" ? <LargestPanel /> : null}

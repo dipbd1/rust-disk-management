@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { categoryTextClass, nodeGlyph } from "../../lib/colors";
-import { formatBytes } from "../../lib/format";
+import { nodeTitle } from "../../lib/format";
 import { toWindowsPath } from "../../lib/paths";
 import { useFileStore } from "../../store/useFileStore";
+import type { PickKeys } from "../../store/selection";
 import type { FileNode, LargestSort } from "../../types/filesystem";
 import { NodeContextMenu } from "./NodeContextMenu";
+import { SizeCell } from "./SizeCell";
+import { useRowSelected } from "./useRowSelected";
 
 const ROW_HEIGHT = 44;
 
@@ -44,7 +47,7 @@ export function LargestPanel() {
   const loadLargest = useFileStore((state) => state.loadLargest);
   const loadMoreLargest = useFileStore((state) => state.loadMoreLargest);
   const openLocated = useFileStore((state) => state.openLocated);
-  const selectedNodeId = useFileStore((state) => state.selectedNodeId);
+  const pickNode = useFileStore((state) => state.pickNode);
   const rootSize = useFileStore((state) => (state.rootId ? (state.nodes[state.rootId]?.sizeBytes ?? 0) : 0));
   const [order, setOrder] = useState<Order>({ sort: "size", descending: true });
   const [revealed, setRevealed] = useState(false);
@@ -133,8 +136,8 @@ export function LargestPanel() {
           nodes={page.nodes}
           total={page.total}
           rootSize={rootSize}
-          selectedNodeId={selectedNodeId}
           onOpen={(node) => void openLocated(node)}
+          onPick={(node, keys) => pickNode(node, keys, page.nodes)}
           onLoadMore={() => void loadMoreLargest({ sort, descending })}
         />
       )}
@@ -146,18 +149,19 @@ function LargestList({
   nodes,
   total,
   rootSize,
-  selectedNodeId,
   onOpen,
+  onPick,
   onLoadMore,
 }: {
   nodes: FileNode[];
   total: number;
   rootSize: number;
-  selectedNodeId: string | null;
   onOpen: (node: FileNode) => void;
+  onPick: (node: FileNode, keys: PickKeys) => void;
   onLoadMore: () => void;
 }) {
   const parentRef = useRef<HTMLDivElement>(null);
+  const isSelected = useRowSelected();
   const more = nodes.length < total;
   const virtualizer = useVirtualizer({
     count: nodes.length + (more ? 1 : 0),
@@ -176,7 +180,7 @@ function LargestList({
           return (
             <div key={node?.id ?? "more"} className="absolute top-0 left-0 w-full" style={{ transform: `translateY(${item.start}px)` }}>
               {node ? (
-                <LargestRow node={node} rootSize={rootSize} selected={node.id === selectedNodeId} onOpen={onOpen} />
+                <LargestRow node={node} rootSize={rootSize} selected={isSelected(node)} onOpen={onOpen} onPick={onPick} />
               ) : (
                 <button type="button" className="h-11 w-full px-3 text-left text-xs text-cyan-200 hover:bg-white/5" onClick={onLoadMore}>
                   Load more
@@ -195,20 +199,25 @@ function LargestRow({
   rootSize,
   selected,
   onOpen,
+  onPick,
 }: {
   node: FileNode;
   rootSize: number;
   selected: boolean;
   onOpen: (node: FileNode) => void;
+  onPick: (node: FileNode, keys: PickKeys) => void;
 }) {
   return (
     <NodeContextMenu node={node}>
       <button
         type="button"
-        title={node.path}
+        title={nodeTitle(node)}
         aria-selected={selected}
         className={`flex h-11 w-full items-center gap-2 px-2 text-left text-sm select-none ${selected ? "bg-cyan-400/15" : "hover:bg-white/5"}`}
-        onClick={() => onOpen(node)}
+        onClick={(event) => {
+          if (event.ctrlKey || event.shiftKey) onPick(node, { ctrl: event.ctrlKey, shift: event.shiftKey });
+          else onOpen(node);
+        }}
       >
         <span className={`w-4 shrink-0 text-center ${categoryTextClass(node)}`}>{nodeGlyph(node)}</span>
         <span className="min-w-0 flex-1">
@@ -218,7 +227,7 @@ function LargestRow({
         <span className="h-1 w-12 shrink-0 overflow-hidden rounded bg-white/10">
           <span className="block h-full bg-cyan-300/80" style={{ width: rootShare(node.sizeBytes, rootSize) }} />
         </span>
-        <span className="w-16 shrink-0 text-right text-xs text-slate-400 tabular-nums">{formatBytes(node.sizeBytes)}</span>
+        <SizeCell node={node} />
       </button>
     </NodeContextMenu>
   );

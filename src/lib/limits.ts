@@ -9,6 +9,10 @@ export const EXTENSION_TOP = 12;
 export const DUPLICATE_MIN_BYTES = 1024 * 1024;
 export const DUPLICATE_GROUP_CAP = 100;
 export const GROWTH_FILE_CAP = 200;
+export const GROWTH_SNAPSHOT_CAP = 30;
+export const GROWTH_RECENT_KEEP = 5;
 export const RECLAIM_DOWNLOAD_MIN_BYTES = 100 * 1024 * 1024;
 export const RECLAIM_DOWNLOAD_AGE_DAYS = 30;
 export const DELETION_LOG_CAP = 200;
+/** Rows a delete dialog lists before it says how many more there are. */
+export const PREVIEW_ROW_CAP = 200;

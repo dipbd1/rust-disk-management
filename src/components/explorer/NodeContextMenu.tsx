@@ -20,6 +20,10 @@ export function NodeContextMenu({ node, children }: { node: FileNode; children: 
   const requestTrash = useFileStore((state) => state.requestTrash);
   const requestPermanentDelete = useFileStore((state) => state.requestPermanentDelete);
   const copyNodePath = useFileStore((state) => state.copyNodePath);
+  // A right click on a picked row acts on every picked row.
+  const several = useFileStore((state) => state.pickedPaths.length > 1 && state.pickedPaths.includes(node.path));
+  const targets = () => (several ? useFileStore.getState().pickedPaths : [node.path]);
+  const count = useFileStore((state) => (several ? `${state.pickedPaths.length} items ` : ""));
   const destructive = node.kind !== "aggregate" && !isDriveRoot(node.path);
 
   return (
@@ -27,32 +31,36 @@ export function NodeContextMenu({ node, children }: { node: FileNode; children: 
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuPortal>
         <ContextMenuContent className="z-50 min-w-52 rounded-lg border border-white/10 bg-slate-900/95 p-1 text-slate-100 shadow-2xl backdrop-blur">
-          <ContextMenuItem
-            className={itemClass}
-            onSelect={() => {
-              if (node.kind === "folder" || node.kind === "file") void focusNode(node.id);
-              else selectNode(node.id);
-            }}
-          >
-            Show in the liquid view
-          </ContextMenuItem>
-          <ContextMenuItem className={itemClass} onSelect={() => void reveal(node.path)}>
-            Reveal in Explorer
-          </ContextMenuItem>
-          <ContextMenuItem className={itemClass} onSelect={() => void copyNodePath(node.path)}>
-            Copy Path
-          </ContextMenuItem>
+          {several ? null : (
+            <>
+              <ContextMenuItem
+                className={itemClass}
+                onSelect={() => {
+                  if (node.kind === "folder" || node.kind === "file") void focusNode(node.id);
+                  else selectNode(node.id);
+                }}
+              >
+                Show in the liquid view
+              </ContextMenuItem>
+              <ContextMenuItem className={itemClass} onSelect={() => void reveal(node.path)}>
+                Reveal in Explorer
+              </ContextMenuItem>
+              <ContextMenuItem className={itemClass} onSelect={() => void copyNodePath(node.path)}>
+                Copy Path
+              </ContextMenuItem>
+            </>
+          )}
           {destructive ? (
             <>
-              <ContextMenuSeparator className="my-1 h-px bg-white/10" />
-              <ContextMenuItem className={`${itemClass} text-amber-200`} onSelect={() => requestTrash(node.path)}>
-                Move to Recycle Bin
+              {several ? null : <ContextMenuSeparator className="my-1 h-px bg-white/10" />}
+              <ContextMenuItem className={`${itemClass} text-amber-200`} onSelect={() => requestTrash(targets())}>
+                Move {count}to Recycle Bin
               </ContextMenuItem>
               <ContextMenuItem
                 className={`${itemClass} text-rose-300`}
-                onSelect={() => requestPermanentDelete(node.path)}
+                onSelect={() => requestPermanentDelete(targets())}
               >
-                Permanent Delete
+                {several ? `Permanently delete ${count}` : "Permanent Delete"}
               </ContextMenuItem>
             </>
           ) : null}

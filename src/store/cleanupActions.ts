@@ -1,5 +1,5 @@
 import { formatBytes, errorMessage } from "../lib/format";
-import { batchOutcome, emptyBinPrompt } from "../lib/recycle";
+import { emptyBinPrompt } from "../lib/recycle";
 import {
   cancelDuplicateReview,
   cancelReclaim as requestCancelReclaim,
@@ -10,8 +10,8 @@ import {
   recycleReclaim,
   startDuplicateReview,
 } from "../services/tauriBridge";
-import type { DuplicateProgress, RecycleBatch } from "../types/filesystem";
-import { applyDelete } from "./cache";
+import type { DuplicateProgress } from "../types/filesystem";
+import { deleteBusy, runBatch } from "./batch";
 import { beginTrash } from "./deleteActions";
 import type { FileStore, RecyclePrompt } from "./types";
 import type { StoreApi } from "zustand";
@@ -96,7 +96,7 @@ export async function requestEmptyBin(set: SetFile, get: GetFile): Promise<void>
   try {
     const bin = await recycleBinStatus();
     if (get().recyclePrompt) return;
-    set({ toast: null, recyclePrompt: emptyBinPrompt(bin) });
+    set({ toast: null, recycleReport: null, recyclePrompt: emptyBinPrompt(bin) });
   } catch (error) {
     set({ toast: errorMessage(error) });
   }
@@ -106,44 +106,39 @@ export async function confirmRecycle(set: SetFile, get: GetFile): Promise<void> 
   const prompt = get().recyclePrompt;
   if (!prompt) return;
   set({ recyclePrompt: null });
-  try {
-    if (prompt.kind === "reclaim") {
-      applyBatch(set, await recycleReclaim(prompt.ids));
-      await loadReclaim(set, get);
-      return;
-    }
-    if (prompt.kind === "duplicates") {
-      applyBatch(set, await recycleDuplicateCopies(prompt.paths));
-      set({ duplicateRun: null });
-      return;
-    }
-    if (prompt.kind === "path") {
-      beginTrash(set, get, prompt.path);
-      return;
-    }
-    const emptied = await emptyRecycleBin();
-    set({ toast: prompt.outcome ?? `Emptied the Recycle Bin · ${formatBytes(emptied.freedBytes)} freed` });
-    // The offer in a toast can come from any tab. Do not start a pass for a report nobody has open.
-    if (get().reclaim) await loadReclaim(set, get);
-  } catch (error) {
-    set({ toast: errorMessage(error) });
+  if (deleteBusy(set, get)) return;
+  if (prompt.kind === "path") {
+    beginTrash(set, get, prompt.paths);
+    return;
   }
+  if (prompt.kind === "reclaim") {
+    const { ids } = prompt;
+    const ran = await runBatch(set, get, "recycleBin", 0, (onProgress) => recycleReclaim(ids, onProgress));
+    if (ran) await loadReclaim(set, get);
+    return;
+  }
+  if (prompt.kind === "duplicates") {
+    const { paths } = prompt;
+    const ran = await runBatch(set, get, "recycleBin", paths.length, (onProgress) => recycleDuplicateCopies(paths, onProgress));
+    if (ran) set({ duplicateRun: null });
+    return;
+  }
+  await emptyBin(set, get, prompt.outcome);
 }
 
-function applyBatch(set: SetFile, batch: RecycleBatch): void {
-  set((state) => {
-    const next = batch.results.reduce((acc, result) => ({ ...acc, ...applyDelete(acc, result) }), state);
-    return {
-      ...next,
-      largestPage: null,
-      searchPage: null,
-      extensions: null,
-      extensionPage: null,
-      reclaim: null,
-      deletionLog: null,
-      ...batchOutcome(batch),
-    };
-  });
+async function emptyBin(set: SetFile, get: GetFile, outcome: string | undefined): Promise<void> {
+  set({ deleteRun: { method: "emptyBin", stopping: false, done: 0, total: 0, freedBytes: 0, currentPath: "" } });
+  try {
+    const emptied = await emptyRecycleBin();
+    set({ toast: outcome ?? `Emptied the Recycle Bin · ${formatBytes(emptied.freedBytes)} freed` });
+  } catch (error) {
+    set({ toast: errorMessage(error) });
+    return;
+  } finally {
+    set({ deleteRun: null });
+  }
+  // The offer in a toast can come from any tab. Do not start a pass for a report nobody has open.
+  if (get().reclaim) await loadReclaim(set, get);
 }
 
 export function duplicateLabel(progress: DuplicateProgress): string {

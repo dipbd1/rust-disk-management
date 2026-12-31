@@ -79,6 +79,8 @@ export async function focusNode(set: SetFile, get: GetFile, id: string): Promise
   set((state) => ({
     focusedNodeId: id,
     selectedNodeId: id,
+    pickedPaths: [],
+    pickAnchor: id,
     expandedIds: unionIds(state.expandedIds, chain),
   }));
   try {

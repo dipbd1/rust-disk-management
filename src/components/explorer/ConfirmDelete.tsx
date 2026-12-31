@@ -6,7 +6,7 @@ import type { PermanentPrompt } from "../../store/types";
 export function ConfirmDelete() {
   const prompt = useFileStore((state) => state.permanentPrompt);
   if (!prompt) return null;
-  return <ConfirmDeleteBody key={prompt.path} prompt={prompt} />;
+  return <ConfirmDeleteBody key={prompt.paths.join("|")} prompt={prompt} />;
 }
 
 function ConfirmDeleteBody({ prompt }: { prompt: PermanentPrompt }) {

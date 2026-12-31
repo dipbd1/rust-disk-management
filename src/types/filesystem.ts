@@ -18,7 +18,12 @@ export interface FileNode {
   parentId: string | null;
   kind: NodeKind;
   category: FileCategory;
+  /** Space on disk. Order, shares, and totals use this one. */
   sizeBytes: number;
+  /** File length. More than `sizeBytes` for compressed, sparse, and cloud-only files. */
+  fileBytes: number;
+  /** The contents are in the cloud and Windows downloads them when the file is opened. */
+  cloudOnly: boolean;
   childCount: number;
   folderCount?: number;
   fileCount?: number;
@@ -174,6 +179,15 @@ export interface RecycleBatch {
   freedBytes: number;
   results: DeleteResult[];
   failures: RecycleFailure[];
+  /** Stopped before the end. What was not reached is in neither list. */
+  cancelled: boolean;
+}
+
+export interface DeleteProgress {
+  done: number;
+  total: number;
+  freedBytes: number;
+  currentPath: string;
 }
 
 export interface DuplicateFile {
@@ -202,13 +216,24 @@ export interface DuplicateProgress {
   groups: DuplicateGroup[];
 }
 
+/** `entered`: the earlier scan kept only its largest files, and this one was not among them. */
+export type GrowthChange = "grew" | "new" | "entered";
+
 export interface GrowthEntry {
   path: string;
   name: string;
   kind: NodeKind;
+  change: GrowthChange;
+  /** For `entered`, the most it can have been. */
   previousBytes: number;
   sizeBytes: number;
   deltaBytes: number;
+}
+
+/** `takenMs` is the id of a saved scan, and 0 when its date was not saved. */
+export interface GrowthSnapshot {
+  takenMs: number;
+  totalBytes: number;
 }
 
 export interface GrowthDelta {
@@ -217,6 +242,11 @@ export interface GrowthDelta {
   previousTotal: number;
   totalBytes: number;
   entries: GrowthEntry[];
+  /** Earlier scans of this place, newest first. */
+  snapshots: GrowthSnapshot[];
+  baselineMs: number | null;
+  /** The earlier scan saved file lengths, so both sides use them. */
+  byLength: boolean;
 }
 
 export interface BinEmptyResult {

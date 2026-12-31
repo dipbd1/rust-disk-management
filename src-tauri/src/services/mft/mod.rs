@@ -1,4 +1,5 @@
 mod build;
+mod entry;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,9 +11,13 @@ use ntfs_reader::{MftScan, NtfsFile, Volume};
 use crate::error::AppError;
 use crate::limits::PROGRESS_INTERVAL_MS;
 use crate::models::ScanProgress;
+use crate::services::disk_size;
 use crate::services::elevation::wide;
-use crate::services::index::ScanIndex;
+use crate::services::index::{ScanIndex, Sizes};
+use crate::services::listing::skipped_dir;
 use crate::services::paths::ntfs_device_path;
+
+use entry::Entry;
 
 const METAFILES: &[&str] = &[
     "$MFT", "$MFTMirr", "$LogFile", "$Volume", "$AttrDef", "$Bitmap", "$Boot", "$BadClus",
@@ -22,13 +27,13 @@ const METAFILES: &[&str] = &[
 struct Rec {
     parent: u64,
     name: String,
-    own: u64,
+    sizes: Sizes,
     rolled: u64,
     child_count: u64,
     folder_count: u64,
     file_count: u64,
     is_dir: bool,
-    reparse: bool,
+    link: bool,
     skip: bool,
 }
 
@@ -45,6 +50,10 @@ struct Table {
     root_files: u64,
     scanned: u64,
     last: Option<u64>,
+    /// Bytes in one cluster of the volume.
+    cluster: u64,
+    /// Files to ask Windows about once the read ends.
+    unsure: Vec<u64>,
 }
 
 /// `Ok(None)` means the volume cannot be read this way; the caller walks instead.
@@ -64,12 +73,16 @@ pub fn try_scan(
         Ok(volume) => volume,
         Err(_) => return Ok(None),
     };
+    let cluster = volume.cluster_size();
     let mut scan = match MftScan::new(volume) {
         Ok(scan) => scan,
         Err(_) => return Ok(None),
     };
     let started = Instant::now();
-    let mut table = Table::default();
+    let mut table = Table {
+        cluster,
+        ..Table::default()
+    };
     let mut last_emit = started;
     while let Some(chunk) = scan
         .next_chunk()
@@ -87,6 +100,7 @@ pub fn try_scan(
         }
     }
     let denied = scan.corrupt_records();
+    table.settle_sizes(root, cancel);
     Ok(Some(table.finish(
         root,
         generation,
@@ -109,9 +123,21 @@ impl Table {
         if name.is_empty() || name == "." || name == ".." {
             return;
         }
-        let parent = best.parent_number();
-        let number = file.number();
-        if best.is_in_root() {
+        self.add(Entry::read(file, &best, name, self.cluster));
+    }
+
+    fn add(&mut self, entry: Entry) {
+        let Entry {
+            number,
+            parent,
+            name,
+            in_root,
+            is_dir,
+            link,
+            sizes,
+            unsure,
+        } = entry;
+        if in_root {
             self.note_root(parent);
         }
         if number == parent {
@@ -124,45 +150,86 @@ impl Table {
         if self
             .records
             .get(&parent)
-            .is_some_and(|rec| rec.skip || rec.reparse)
+            .is_some_and(|rec| rec.skip || rec.link)
         {
             return;
         }
-        let is_dir = file.is_directory();
-        let reparse = best.is_reparse_point();
-        let skip = skipped_dir(&name) || (best.is_in_root() && is_meta(&name));
-        let own = if is_dir { 0 } else { logical_size(file) };
+        let skip = skipped_dir(&name) || (in_root && is_meta(&name));
         self.records.insert(
             number,
             Rec {
                 parent,
                 name,
-                own,
+                sizes,
                 rolled: 0,
                 child_count: 0,
                 folder_count: 0,
                 file_count: 0,
                 is_dir,
-                reparse,
+                link,
                 skip,
             },
         );
         self.scanned += 1;
         self.last = Some(number);
         if !skip {
+            if unsure {
+                self.unsure.push(number);
+            }
             self.children.entry(parent).or_default().push(number);
             if self.root_number == Some(parent) {
                 self.root_children.push(number);
             }
             self.note_parent(parent, is_dir);
         }
-        if skip || reparse {
+        if skip || link {
             self.pending.remove(&number);
         } else if let Some(bytes) = self.pending.remove(&number) {
             self.add_bytes(number, bytes);
         }
-        if !skip && own > 0 {
-            self.add_bytes(number, own);
+        if !skip && sizes.disk > 0 {
+            self.add_bytes(number, sizes.disk);
+        }
+    }
+
+    /// Asks Windows about the files whose record does not say how much is on disk.
+    fn settle_sizes(&mut self, root: &str, cancel: &AtomicBool) {
+        let asked: Vec<(u64, String, u64)> = std::mem::take(&mut self.unsure)
+            .into_iter()
+            .filter_map(|id| {
+                let length = self.records.get(&id)?.sizes.file;
+                Some((id, self.path_of(id, root)?, length))
+            })
+            .collect();
+        if asked.is_empty() {
+            return;
+        }
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(1, 8))
+            .unwrap_or(4);
+        let settled: Vec<(u64, Sizes)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = asked
+                .chunks(asked.len().div_ceil(workers))
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .take_while(|_| !cancel.load(Ordering::Relaxed))
+                            .map(|(id, path, length)| (*id, disk_size::measure(path, *length)))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .filter_map(|handle| handle.join().ok())
+                .flatten()
+                .collect()
+        });
+        for (id, sizes) in settled {
+            if let Some(rec) = self.records.get_mut(&id) {
+                rec.sizes = sizes;
+            }
         }
     }
 
@@ -212,7 +279,7 @@ impl Table {
                     *self.pending.entry(cur).or_default() += bytes;
                     return;
                 };
-                if rec.skip || (rec.reparse && !first) {
+                if rec.skip || (rec.link && !first) {
                     return;
                 }
                 rec.rolled = rec.rolled.saturating_add(bytes);
@@ -225,18 +292,6 @@ impl Table {
             cur = parent;
         }
     }
-}
-
-fn logical_size(file: &NtfsFile<'_>) -> u64 {
-    file.data_streams()
-        .filter(|stream| stream.name.is_none())
-        .map(|stream| stream.size)
-        .sum()
-}
-
-fn skipped_dir(name: &str) -> bool {
-    name.eq_ignore_ascii_case("System Volume Information")
-        || name.eq_ignore_ascii_case("$Recycle.Bin")
 }
 
 fn is_meta(name: &str) -> bool {
@@ -267,3 +322,6 @@ fn is_ntfs_volume(root: &str) -> bool {
         .unwrap_or(name.len());
     String::from_utf16_lossy(&name[..end]).eq_ignore_ascii_case("NTFS")
 }
+
+#[cfg(test)]
+mod tests;

@@ -20,6 +20,10 @@ pub const DUPLICATE_MIN_BYTES: u64 = 1024 * 1024;
 pub const DUPLICATE_GROUP_CAP: usize = 100;
 /// Largest files stored in one growth snapshot.
 pub const GROWTH_FILE_CAP: usize = 200;
+/// Growth snapshots kept for one root. The oldest go first.
+pub const GROWTH_SNAPSHOT_CAP: usize = 30;
+/// The newest snapshots of a root that all stay. Older ones thin to one a day.
+pub const GROWTH_RECENT_KEEP: usize = 5;
 /// Review tier: Downloads files at or above this size.
 pub const RECLAIM_DOWNLOAD_MIN_BYTES: u64 = 100 * 1024 * 1024;
 /// Review tier: Downloads files older than this many days.

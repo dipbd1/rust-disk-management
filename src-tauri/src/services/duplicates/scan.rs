@@ -29,8 +29,9 @@ pub fn candidate_files(index: &ScanIndex) -> Vec<FileCand> {
         if index.kind_at(id) != Some(NodeKind::File) {
             continue;
         }
-        let size = index.size_at(id).unwrap_or(0);
-        if size < DUPLICATE_MIN_BYTES {
+        // Copies match by length. Two equal files can take different space on disk.
+        let size = index.length_at(id).unwrap_or(0);
+        if size < DUPLICATE_MIN_BYTES || index.cloud_only_at(id) {
             continue;
         }
         let Some(path) = index.path_at(id) else {

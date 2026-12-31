@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { formatBytes } from "../../lib/format";
+import { PREVIEW_ROW_CAP } from "../../lib/limits";
 import { summaryLine } from "../../lib/deletePreview";
 import type { DeletePreviewItem } from "../../types/filesystem";
 
@@ -48,7 +49,7 @@ export function DeletePreviewDialog({
         {note ? <p className="mt-2 text-sm text-slate-400">{note}</p> : null}
         {items.length > 0 ? (
           <ul className="mt-3 max-h-56 overflow-auto rounded-md border border-white/10 bg-black/20">
-            {items.map((item) => (
+            {items.slice(0, PREVIEW_ROW_CAP).map((item) => (
               <li key={item.path} className="border-b border-white/5 px-3 py-2 last:border-b-0">
                 <p className="truncate text-sm text-slate-100" title={item.name}>
                   {item.name}
@@ -59,6 +60,9 @@ export function DeletePreviewDialog({
                 <p className="font-mono text-[11px] text-slate-400">{formatBytes(item.sizeBytes)}</p>
               </li>
             ))}
+            {items.length > PREVIEW_ROW_CAP ? (
+              <li className="px-3 py-2 text-sm text-slate-400">And {(items.length - PREVIEW_ROW_CAP).toLocaleString()} more.</li>
+            ) : null}
           </ul>
         ) : null}
         {footer}

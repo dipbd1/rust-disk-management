@@ -201,3 +201,34 @@ fn a_row_inside_another_row_is_listed_and_counted_once() {
     let outcome = walk(&snapshot(&index), &AtomicBool::new(false), |_| {});
     assert_eq!(outcome.group_bytes, [0, 0, 0, 31, 50, 0]);
 }
+
+#[test]
+fn temp_rows_clear_the_contents_and_other_rows_take_the_folder() {
+    let facts = snapshot(&sample());
+    let rows = report(
+        &sample(),
+        RecycleBinStatus {
+            size_bytes: 0,
+            item_count: 0,
+            available: false,
+        },
+    )
+    .rows;
+    let ids: Vec<String> = rows
+        .iter()
+        .filter(|row| row.can_recycle)
+        .map(|row| row.id.clone())
+        .collect();
+    let targets = super::recycle_targets(&facts, &ids).unwrap();
+    let contents_only = |path: &str| {
+        targets
+            .iter()
+            .find(|target| target.path == path)
+            .map(|target| target.contents_only)
+    };
+    let temp = "C:\\Users\\me\\AppData\\Local\\Temp";
+    assert_eq!(contents_only(temp), Some(true));
+    assert_eq!(contents_only("C:\\Windows\\Temp"), Some(true));
+    let modules = "C:\\Users\\me\\proj\\node_modules";
+    assert_eq!(contents_only(modules), Some(false));
+}

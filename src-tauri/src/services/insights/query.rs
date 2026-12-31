@@ -100,7 +100,7 @@ pub fn search_index(
             let Some(name) = index.name_at(id) else {
                 continue;
             };
-            if !name.to_ascii_lowercase().contains(&needle) {
+            if !contains_ignoring_case(name, &needle) {
                 continue;
             }
             let size = index.size_at(id).unwrap_or(0);
@@ -110,8 +110,18 @@ pub fn search_index(
         cache.search_key = needle;
         cache.search_hits = hits.into_iter().map(|(_, _, id)| id).collect();
     }
-    let hits = cache.search_hits.clone();
-    Ok(page_of(index, &hits, offset, limit))
+    Ok(page_of(index, &cache.search_hits, offset, limit))
+}
+
+/// `needle` is already lower case. This runs once for every name in the scan, so it must not
+/// allocate a lower-case copy of each.
+fn contains_ignoring_case(name: &str, needle: &str) -> bool {
+    let (name, needle) = (name.as_bytes(), needle.as_bytes());
+    let Some(first) = needle.first() else {
+        return true;
+    };
+    name.windows(needle.len())
+        .any(|part| part[0].to_ascii_lowercase() == *first && part.eq_ignore_ascii_case(needle))
 }
 
 pub fn extension_rollup(
