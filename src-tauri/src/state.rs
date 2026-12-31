@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::error::AppError;
-use crate::models::{DuplicateGroup, GrowthDelta, ScanProgress};
+use crate::models::{DuplicateGroup, ScanProgress};
 use crate::services::index::ScanIndex;
 use crate::services::insights::InsightCache;
 use crate::services::watcher::FolderWatcher;
@@ -21,7 +21,8 @@ struct Session {
     latest: Option<ScanProgress>,
     /// Bumps on every stored preview so the browser emit loop can skip stale ticks.
     progress_seq: u64,
-    growth: Option<GrowthDelta>,
+    /// When the finished scan was saved for Growth. `None` for a stopped or running scan.
+    growth_taken: Option<u64>,
     duplicate_generation: u64,
     duplicate_cancel: Arc<AtomicBool>,
     duplicate_groups: Vec<DuplicateGroup>,
@@ -47,6 +48,8 @@ pub struct AppState {
     emit_scheduled: AtomicBool,
     /// Separate from the session lock so a query can borrow the index and the cache together.
     insight: Mutex<Option<InsightCache>>,
+    /// Stop flag of the running delete. `None` when nothing is being deleted.
+    delete: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl AppState {
@@ -60,7 +63,7 @@ impl AppState {
                 scan_path: String::new(),
                 latest: None,
                 progress_seq: 0,
-                growth: None,
+                growth_taken: None,
                 duplicate_generation: 0,
                 duplicate_cancel: Arc::new(AtomicBool::new(false)),
                 duplicate_groups: Vec::new(),
@@ -70,6 +73,7 @@ impl AppState {
             watcher: Mutex::new(None),
             emit_scheduled: AtomicBool::new(false),
             insight: Mutex::new(None),
+            delete: Mutex::new(None),
         }
     }
 
@@ -83,7 +87,7 @@ impl AppState {
         session.scan_path = path.to_string();
         session.latest = None;
         session.progress_seq = session.progress_seq.wrapping_add(1);
-        session.growth = None;
+        session.growth_taken = None;
         session.duplicate_groups.clear();
         session.duplicate_generation = session.duplicate_generation.wrapping_add(1);
         session.duplicate_cancel.store(true, Ordering::Relaxed);
@@ -177,12 +181,12 @@ impl AppState {
         f(index, &mut cache)
     }
 
-    pub fn set_growth(&self, delta: GrowthDelta) {
-        lock(&self.session).growth = Some(delta);
+    pub fn set_growth_taken(&self, taken: u64) {
+        lock(&self.session).growth_taken = Some(taken);
     }
 
-    pub fn growth(&self) -> Option<GrowthDelta> {
-        lock(&self.session).growth.clone()
+    pub fn growth_taken(&self) -> Option<u64> {
+        lock(&self.session).growth_taken
     }
 
     pub fn with_index<T>(

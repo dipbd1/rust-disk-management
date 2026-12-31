@@ -1,7 +1,7 @@
 import type { ChildPage, FileData, FolderList } from "./types";
-import type { ChildrenPage, DeleteResult, FileNode, GraphView, ScanProgress } from "../types/filesystem";
+import type { ChildrenPage, DeleteResult, FileNode, GraphView, InsightPage, ScanProgress } from "../types/filesystem";
 import { CHILD_PAGE_SIZE, GRAPH_CHILD_CAP } from "../lib/limits";
-import { isRemovedPath, nearestAncestorId } from "../lib/paths";
+import { nearestAncestorId, removedTest } from "../lib/paths";
 
 export function upsert(nodes: Record<string, FileNode>, incoming: readonly FileNode[]): Record<string, FileNode> {
   if (incoming.length === 0) return nodes;
@@ -42,6 +42,8 @@ export function placeholderNode(mount: string, label: string, usedBytes: number)
     kind: "folder",
     category: "folder",
     sizeBytes: Math.max(0, usedBytes),
+    fileBytes: Math.max(0, usedBytes),
+    cloudOnly: false,
     childCount: 0,
     percentOfParent: 0,
   };
@@ -124,88 +126,79 @@ export function applyList(state: FileData, page: ChildrenPage, query: string, ap
   return { nodes: upsert(state.nodes, page.nodes), list };
 }
 
-export function applyDelete(state: FileData, result: DeleteResult): Partial<FileData> {
-  const removed = result.removedPath;
-  const nodes = { ...state.nodes };
-  for (const id of Object.keys(nodes)) {
-    if (isRemovedPath(nodes[id].path, removed) || isRemovedPath(id, removed)) delete nodes[id];
-  }
-  for (const ancestor of result.ancestors) nodes[ancestor.id] = ancestor;
+function prunePage(page: InsightPage | null, gone: (path: string) => boolean): InsightPage | null {
+  if (!page) return null;
+  const nodes = page.nodes.filter((node) => !gone(node.path));
+  return { ...page, nodes, total: Math.max(nodes.length, page.total - (page.nodes.length - nodes.length)) };
+}
 
-  const childPages = { ...state.childPages };
-  for (const key of Object.keys(childPages)) {
-    if (isRemovedPath(key, removed)) {
-      delete childPages[key];
-      continue;
-    }
-    const page = childPages[key];
-    const nextNodes: FileNode[] = [];
-    let changed = false;
-    for (const node of page.nodes) {
-      if (isRemovedPath(node.path, removed)) {
-        changed = true;
-        continue;
-      }
-      const ancestor = result.ancestors.find((item) => item.id === node.id);
-      if (ancestor) {
-        nextNodes.push(ancestor);
-        changed = true;
-      } else {
-        nextNodes.push(node);
-      }
-    }
-    if (changed) {
-      childPages[key] = {
-        ...page,
-        nodes: nextNodes,
-        total: Math.max(nextNodes.length, page.total - (page.nodes.length - nextNodes.length)),
-      };
-    }
+/** Takes everything a batch deleted out of the store, and puts in the new totals of the parents. */
+export function applyDeletes(state: FileData, results: readonly DeleteResult[]): Partial<FileData> {
+  if (results.length === 0) return { drainingId: null, deletionLog: null };
+  const removed = results.map((result) => result.removedPath);
+  const gone = removedTest(removed);
+  const parents = new Map<string, FileNode>();
+  for (const result of results) {
+    for (const node of result.ancestors) if (!gone(node.path)) parents.set(node.id, node);
+  }
+  const patch = (node: FileNode) => parents.get(node.id) ?? node;
+
+  const nodes: Record<string, FileNode> = {};
+  for (const [id, node] of Object.entries(state.nodes)) {
+    if (!gone(node.path) && !gone(id)) nodes[id] = node;
+  }
+  for (const [id, node] of parents) nodes[id] = node;
+
+  const childPages: Record<string, ChildPage> = {};
+  for (const [key, page] of Object.entries(state.childPages)) {
+    if (gone(key)) continue;
+    const kept = page.nodes.filter((node) => !gone(node.path));
+    const patched = kept.length !== page.nodes.length || kept.some((node) => parents.has(node.id));
+    childPages[key] = patched
+      ? { ...page, nodes: kept.map(patch), total: Math.max(kept.length, page.total - (page.nodes.length - kept.length)) }
+      : page;
   }
 
   let list = state.list;
-  if (list && !isRemovedPath(list.parentPath, removed)) {
-    const nextNodes = list.nodes
-      .filter((node) => !isRemovedPath(node.path, removed))
-      .map((node) => result.ancestors.find((item) => item.id === node.id) ?? node);
-    list = {
-      ...list,
-      nodes: nextNodes,
-      total: Math.max(nextNodes.length, list.total - (list.nodes.length - nextNodes.length)),
-    };
-  } else if (list) {
+  if (list && gone(list.parentPath)) {
     list = null;
+  } else if (list) {
+    const kept = list.nodes.filter((node) => !gone(node.path)).map(patch);
+    list = { ...list, nodes: kept, total: Math.max(kept.length, list.total - (list.nodes.length - kept.length)) };
   }
 
-  const expandedIds = state.expandedIds.filter((id) => !isRemovedPath(id, removed));
-  const focusGone = state.focusedNodeId !== null && isRemovedPath(state.focusedNodeId, removed);
-  const parentId = nearestAncestorId(result.ancestors, removed) ?? state.rootId;
-  const focusedNodeId = focusGone ? parentId : state.focusedNodeId;
-  const selectedGone = state.selectedNodeId !== null && isRemovedPath(state.selectedNodeId, removed);
-  const selectedNodeId = selectedGone ? focusedNodeId : state.selectedNodeId;
+  const nearest = (path: string) => nearestAncestorId([...parents.values()], path) ?? state.rootId;
+  const { focusedNodeId: focus, selectedNodeId: selected } = state;
+  const focusedNodeId = focus !== null && gone(focus) ? nearest(focus) : focus;
+  const selectedNodeId = selected !== null && gone(selected) ? focusedNodeId : selected;
+  const pickedPaths = state.pickedPaths.filter((path) => !gone(path));
 
   let graphView = state.graphView;
-  if (graphView) {
-    const patch = (node: FileNode) => result.ancestors.find((item) => item.id === node.id) ?? node;
-    if (isRemovedPath(graphView.focus.path, removed)) {
-      graphView = null;
-    } else {
-      graphView = {
-        focus: patch(graphView.focus),
-        children: graphView.children.filter((node) => !isRemovedPath(node.path, removed)).map(patch),
-        other: graphView.other && !isRemovedPath(graphView.other.path, removed) ? patch(graphView.other) : null,
-      };
-    }
+  if (graphView && gone(graphView.focus.path)) {
+    graphView = null;
+  } else if (graphView) {
+    graphView = {
+      focus: patch(graphView.focus),
+      children: graphView.children.filter((node) => !gone(node.path)).map(patch),
+      other: graphView.other && !gone(graphView.other.path) ? patch(graphView.other) : null,
+    };
   }
 
   return {
     nodes,
     childPages,
     list,
-    expandedIds,
+    expandedIds: state.expandedIds.filter((id) => !gone(id)),
     focusedNodeId,
     selectedNodeId,
+    pickedPaths,
     graphView,
     drainingId: null,
+    largestPage: prunePage(state.largestPage, gone),
+    searchPage: prunePage(state.searchPage, gone),
+    extensionPage: prunePage(state.extensionPage, gone),
+    extensions: null,
+    reclaim: null,
+    deletionLog: null,
   };
 }

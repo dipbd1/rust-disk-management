@@ -1,6 +1,7 @@
 pub mod category;
 pub mod deletion;
 pub mod deletion_log;
+pub mod disk_size;
 pub mod drives;
 pub mod duplicates;
 pub mod elevation;
@@ -8,6 +9,7 @@ pub mod guard;
 pub mod history;
 pub mod index;
 pub mod insights;
+pub mod listing;
 pub mod mft;
 pub mod paths;
 pub mod preview;

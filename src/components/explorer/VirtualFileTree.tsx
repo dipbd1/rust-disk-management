@@ -5,6 +5,7 @@ import { useFileStore } from "../../store/useFileStore";
 import { useVisualizerStore } from "../visualizer/visualizerState";
 import { ExplorerRow } from "./ExplorerRow";
 import { flattenTree } from "./flattenTree";
+import { useRowSelected } from "./useRowSelected";
 
 const ROW_HEIGHT = 32;
 
@@ -15,6 +16,7 @@ export function VirtualFileTree() {
   const rootId = useFileStore((state) => state.rootId);
   const focusedNodeId = useFileStore((state) => state.focusedNodeId);
   const selectedNodeId = useFileStore((state) => state.selectedNodeId);
+  const isSelected = useRowSelected();
   const loadMoreTree = useFileStore((state) => state.loadMoreTree);
   const treeRevealTrigger = useVisualizerStore((state) => state.treeRevealTrigger);
   const parentRef = useRef<HTMLDivElement>(null);
@@ -92,7 +94,7 @@ export function VirtualFileTree() {
       <header className="flex h-7 shrink-0 items-center border-b border-white/10 px-3 text-[11px] tracking-wide text-slate-400 uppercase">
         Explorer
       </header>
-      <div ref={parentRef} className="min-h-0 flex-1 overflow-auto">
+      <div ref={parentRef} role="grid" aria-multiselectable="true" className="min-h-0 flex-1 overflow-auto">
         {rows.length === 0 ? (
           <p className="px-3 py-4 text-sm text-slate-500">Choose a drive to scan.</p>
         ) : (
@@ -110,7 +112,8 @@ export function VirtualFileTree() {
                     <ExplorerRow
                       node={row.node}
                       depth={row.depth}
-                      selected={selectedNodeId === row.node.id}
+                      selected={isSelected(row.node)}
+                      rows={() => rows.flatMap((item) => (item.kind === "node" ? [item.node] : []))}
                       expanded={expandedIds.includes(row.node.id) || expandedIds.includes(row.node.path)}
                       showChevron={row.node.kind === "folder"}
                     />

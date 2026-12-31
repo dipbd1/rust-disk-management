@@ -14,10 +14,6 @@ export function previewTotals(items: DeletePreviewItem[]): { totalCount: number;
   };
 }
 
-export function singlePreview(path: string, name: string, sizeBytes: number): DeletePreviewItem[] {
-  return [{ path, name: name || pathTail(path), sizeBytes }];
-}
-
 export function summaryLine(count: number, bytes: number): string {
   const items = count === 1 ? "1 item" : `${count.toLocaleString()} items`;
   return `${items} · ${formatBytes(bytes)}`;

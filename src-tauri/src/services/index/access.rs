@@ -8,17 +8,12 @@ impl ScanIndex {
     }
 
     pub(crate) fn live_ids(&self) -> Vec<u32> {
-        let mut ids = Vec::new();
-        for (index, node) in self.nodes.iter().enumerate() {
-            let live = self
-                .by_path
-                .get(&node.path)
-                .is_some_and(|id| id.0 as usize == index);
-            if live {
-                ids.push(index as u32);
-            }
-        }
-        ids
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.live)
+            .map(|(index, _)| index as u32)
+            .collect()
     }
 
     pub(crate) fn name_at(&self, index: u32) -> Option<&str> {
@@ -41,10 +36,20 @@ impl ScanIndex {
         self.nodes.get(index as usize).map(|node| node.size_bytes)
     }
 
+    /// File length, which can be more than the space it takes.
+    pub(crate) fn length_at(&self, index: u32) -> Option<u64> {
+        self.nodes.get(index as usize).map(|node| node.file_bytes)
+    }
+
+    pub(crate) fn cloud_only_at(&self, index: u32) -> bool {
+        self.nodes
+            .get(index as usize)
+            .is_some_and(|node| node.cloud_only)
+    }
+
     pub(crate) fn file_node_at(&self, index: u32) -> Option<FileNode> {
         let node = self.nodes.get(index as usize)?;
-        let live = self.by_path.get(&node.path).is_some_and(|id| id.0 == index);
-        if !live {
+        if !node.live {
             return None;
         }
         Some(self.to_file_node(NodeId(index)))
@@ -59,6 +64,13 @@ impl ScanIndex {
         self.root
             .and_then(|id| self.nodes.get(id.0 as usize))
             .map(|node| node.size_bytes)
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn root_length(&self) -> u64 {
+        self.root
+            .and_then(|id| self.nodes.get(id.0 as usize))
+            .map(|node| node.file_bytes)
             .unwrap_or(0)
     }
 

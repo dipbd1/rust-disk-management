@@ -4,6 +4,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_remote_ui::EmitterExt;
 
+use super::background;
 use crate::error::AppError;
 use crate::models::{ChildrenPage, DriveInfo, GraphView, ScanProgress};
 use crate::services::paths::normalize_path;
@@ -108,10 +109,10 @@ fn record_growth(app: &AppHandle, state: &Arc<AppState>) {
     let Ok(dir) = app.path().app_data_dir() else {
         return;
     };
-    let Ok(delta) = state.with_index(|index| crate::services::history::record(&dir, index)) else {
+    let Ok(taken) = state.with_index(|index| crate::services::history::record(&dir, index)) else {
         return;
     };
-    state.set_growth(delta);
+    state.set_growth_taken(taken);
 }
 
 fn publish_progress(
@@ -160,26 +161,31 @@ async fn emit_event<T: serde::Serialize + Clone>(app: &AppHandle, event: &str, p
 }
 
 #[tauri::command]
-pub fn cancel_scan(app_state: State<'_, Arc<AppState>>) -> Result<(), AppError> {
+pub async fn cancel_scan(app_state: State<'_, Arc<AppState>>) -> Result<(), AppError> {
     app_state.cancel_scan();
     Ok(())
 }
 
 #[tauri::command]
-pub fn get_children(
+pub async fn get_children(
     app_state: State<'_, Arc<AppState>>,
     path: String,
     offset: u32,
     limit: u32,
     query: Option<String>,
 ) -> Result<ChildrenPage, AppError> {
-    app_state.with_index(|index| index.children_page(&path, offset, limit, query.as_deref()))
+    let state = Arc::clone(app_state.inner());
+    background(move || {
+        state.with_index(|index| index.children_page(&path, offset, limit, query.as_deref()))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_graph_view(
+pub async fn get_graph_view(
     app_state: State<'_, Arc<AppState>>,
     path: String,
 ) -> Result<GraphView, AppError> {
-    app_state.with_index(|index| index.graph_view(&path))
+    let state = Arc::clone(app_state.inner());
+    background(move || state.with_index(|index| index.graph_view(&path))).await
 }

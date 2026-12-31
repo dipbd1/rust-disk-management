@@ -3,25 +3,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, GetLastError, INVALID_HANDLE_VALUE};
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FIND_FIRST_EX_LARGE_FETCH, FindClose,
-    FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FindNextFileW, WIN32_FIND_DATAW,
-};
-
 use crate::error::AppError;
 use crate::limits::PROGRESS_INTERVAL_MS;
 use crate::models::ScanProgress;
-use crate::services::elevation::wide;
-use crate::services::index::ScanIndex;
+use crate::services::index::{ScanIndex, Sizes};
+use crate::services::listing::{self, Found};
 use crate::services::preview::snapshot;
-
-struct Found {
-    path: String,
-    is_dir: bool,
-    size: u64,
-    reparse: bool,
-}
 
 struct Batch {
     denied: bool,
@@ -36,7 +23,7 @@ struct WorkState {
     done: bool,
 }
 
-/// Parallel `FindFirstFileExW` walk. Size and the reparse bit come from the find buffer.
+/// Parallel folder walk. Sizes and link tags come from the directory query, not from each file.
 pub fn scan(
     root: &str,
     generation: u64,
@@ -46,7 +33,7 @@ pub fn scan(
     let started = Instant::now();
     std::fs::symlink_metadata(root).map_err(|err| AppError::Scan(err.to_string()))?;
     let mut index = ScanIndex::new(generation);
-    index.insert_ready(root.to_string(), true, 0)?;
+    index.insert_ready(root.to_string(), true, Sizes::default())?;
     if cancel.load(Ordering::Relaxed) {
         return Ok(finish(index, 0, root, started, 0, true));
     }
@@ -89,7 +76,7 @@ pub fn scan(
             denied += 1;
         }
         for entry in batch.entries {
-            index.insert_ready(entry.path.clone(), entry.is_dir, entry.size)?;
+            index.insert_ready(entry.path.clone(), entry.is_dir, entry.sizes)?;
             scanned += 1;
             current = entry.path;
             if last_emit.elapsed() >= Duration::from_millis(PROGRESS_INTERVAL_MS) {
@@ -149,7 +136,7 @@ fn worker(
                 state = cv.wait(state).unwrap_or_else(|err| err.into_inner());
             }
         };
-        let batch = read_dir(&dir);
+        let batch = read_batch(&dir);
         let stop = cancel.load(Ordering::Relaxed);
         {
             let mut state = lock_work(lock);
@@ -180,87 +167,17 @@ fn lock_work(lock: &Mutex<WorkState>) -> MutexGuard<'_, WorkState> {
     lock.lock().unwrap_or_else(|err| err.into_inner())
 }
 
-fn read_dir(dir: &str) -> Batch {
-    let pattern = search_pattern(dir);
-    let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
-    let handle = unsafe {
-        FindFirstFileExW(
-            pattern.as_ptr(),
-            FindExInfoBasic,
-            &mut data as *mut _ as *mut _,
-            FindExSearchNameMatch,
-            std::ptr::null(),
-            FIND_FIRST_EX_LARGE_FETCH,
-        )
-    };
-    if handle == INVALID_HANDLE_VALUE {
-        let denied = unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
-        return Batch {
-            denied,
-            entries: Vec::new(),
-            child_dirs: Vec::new(),
-        };
-    }
-    let mut entries = Vec::new();
-    let mut child_dirs = Vec::new();
-    loop {
-        if let Some(found) = take_entry(dir, &data) {
-            if found.is_dir && !found.reparse {
-                child_dirs.push(found.path.clone());
-            }
-            entries.push(found);
-        }
-        if unsafe { FindNextFileW(handle, &mut data) } == 0 {
-            break;
-        }
-    }
-    unsafe { FindClose(handle) };
+fn read_batch(dir: &str) -> Batch {
+    let listing = listing::read_dir(dir);
+    let child_dirs = listing
+        .entries
+        .iter()
+        .filter(|entry| entry.is_dir && !entry.link)
+        .map(|entry| entry.path.clone())
+        .collect();
     Batch {
-        denied: false,
-        entries,
+        denied: listing.denied,
+        entries: listing.entries,
         child_dirs,
     }
-}
-
-fn take_entry(dir: &str, data: &WIN32_FIND_DATAW) -> Option<Found> {
-    let name = utf16_name(&data.cFileName);
-    if name.is_empty() || name == "." || name == ".." || skipped_dir(&name) {
-        return None;
-    }
-    let is_dir = data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
-    let reparse = data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
-    let size = if is_dir {
-        0
-    } else {
-        ((data.nFileSizeHigh as u64) << 32) | (data.nFileSizeLow as u64)
-    };
-    Some(Found {
-        path: join_child(dir, &name),
-        is_dir,
-        size,
-        reparse,
-    })
-}
-
-fn skipped_dir(name: &str) -> bool {
-    name.eq_ignore_ascii_case("System Volume Information")
-        || name.eq_ignore_ascii_case("$Recycle.Bin")
-}
-
-fn join_child(parent: &str, name: &str) -> String {
-    if parent.ends_with('\\') {
-        format!("{parent}{name}")
-    } else {
-        format!("{parent}\\{name}")
-    }
-}
-
-fn search_pattern(path: &str) -> Vec<u16> {
-    let trimmed = path.trim_end_matches('\\');
-    wide(&format!("\\\\?\\{trimmed}\\*"))
-}
-
-fn utf16_name(buf: &[u16]) -> String {
-    let end = buf.iter().position(|unit| *unit == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..end])
 }

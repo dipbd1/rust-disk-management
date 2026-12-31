@@ -1,6 +1,7 @@
 import { CHILD_PAGE_SIZE } from "../lib/limits";
 import { diskUsedRatio, errorMessage } from "../lib/format";
 import { cancelScan, elevationStatus, getChildren, growthDelta, listDrives, onFsStale, relaunchElevated, startScan, watchPath } from "../services/tauriBridge";
+import { deleteBusy } from "./batch";
 import { applyIndexPage, applyPreview, placeholderNode } from "./cache";
 import { loadGraph, refreshList, watchFocused } from "./navActions";
 import { session } from "./session";
@@ -81,6 +82,8 @@ export async function restartElevated(set: SetFile, get: GetFile): Promise<void>
 }
 
 export async function scanDrive(set: SetFile, get: GetFile, mount: string, force = true): Promise<void> {
+  // The new index would keep files that the delete removes while the scan runs.
+  if (deleteBusy(set, get)) return;
   const token = ++session.scan;
   session.preview = token;
   const drive = get().drives.find((item) => item.mount === mount);
@@ -100,6 +103,8 @@ export async function scanDrive(set: SetFile, get: GetFile, mount: string, force
     graphView: null,
     focusedNodeId: mount,
     selectedNodeId: mount,
+    pickedPaths: [],
+    pickAnchor: null,
     expandedIds: [mount],
     drainingId: null,
     permanentPrompt: null,

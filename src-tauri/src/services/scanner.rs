@@ -64,8 +64,8 @@ mod tests {
         assert!(progress.done);
         assert!(!progress.cancelled);
         assert_eq!(progress.generation, 7);
-        assert_eq!(index.size_of(&root), Some(10 + 25 + 4));
-        assert_eq!(index.size_of(&format!("{root}\\sub")), Some(25));
+        assert_eq!(index.file_size_of(&root), Some(10 + 25 + 4));
+        assert_eq!(index.file_size_of(&format!("{root}\\sub")), Some(25));
         let page = index.children_page(&root, 0, 10, None).unwrap();
         assert!(page.nodes.iter().any(|node| node.name == ".secret"));
         assert!(

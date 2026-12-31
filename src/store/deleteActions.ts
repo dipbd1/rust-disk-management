@@ -1,25 +1,22 @@
-import type { GraphView } from "../types/filesystem";
-import { errorMessage, formatBytes } from "../lib/format";
-import { pathTail, singlePreview } from "../lib/deletePreview";
-import { isDriveRoot } from "../lib/paths";
-import { movedToast } from "../lib/recycle";
-import { useVisualizerStore } from "../components/visualizer/visualizerState";
-import { copyPath, permanentDelete, revealInExplorer, trashPath, watchPath } from "../services/tauriBridge";
-import { applyDelete, nodeByPath } from "./cache";
-import { loadGraph, refreshList, watchFocused } from "./navActions";
-import { trashLocks } from "./session";
-import type { FileStore } from "./types";
 import type { StoreApi } from "zustand";
+import type { GraphView } from "../types/filesystem";
+import { errorMessage } from "../lib/format";
+import { pathTail, previewTotals } from "../lib/deletePreview";
+import { useVisualizerStore } from "../components/visualizer/visualizerState";
+import {
+  cancelDelete,
+  copyPath,
+  permanentDeletePaths,
+  revealInExplorer,
+  trashPaths,
+} from "../services/tauriBridge";
+import { deleteBusy, runBatch } from "./batch";
+import { nodeByPath } from "./cache";
+import { deletable } from "./selection";
+import type { FileStore } from "./types";
 
 type SetFile = StoreApi<FileStore>["setState"];
 type GetFile = StoreApi<FileStore>["getState"];
-
-function canDestroy(state: FileStore, path: string): boolean {
-  if (isDriveRoot(path)) return false;
-  const node = nodeByPath(state.nodes, path);
-  if (!node) return true;
-  return node.kind !== "aggregate" && !isDriveRoot(node.path);
-}
 
 function inGraph(view: GraphView | null, path: string): boolean {
   if (!view) return false;
@@ -28,97 +25,59 @@ function inGraph(view: GraphView | null, path: string): boolean {
   return view.other?.path === path || view.other?.id === path;
 }
 
-async function commit(set: SetFile, get: GetFile, path: string, mode: "trash" | "permanent"): Promise<void> {
-  if (trashLocks.has(path)) return;
-  trashLocks.add(path);
-  const before = get().focusedNodeId;
-  try {
-    const result = mode === "trash" ? await trashPath(path) : await permanentDelete(path);
-    set((state) => ({
-      ...applyDelete(state, result),
-      toast:
-        mode === "trash"
-          ? movedToast(result.freedBytes)
-          : `Permanently deleted · ${formatBytes(result.freedBytes)} freed`,
-      largestPage: null,
-      searchPage: null,
-      extensions: null,
-      extensionPage: null,
-      reclaim: null,
-      deletionLog: null,
-    }));
-    const focus = get().focusedNodeId;
-    if (focus) {
-      try {
-        await loadGraph(set, get, focus);
-      } catch (error) {
-        set({ toast: errorMessage(error) });
-      }
-      if (focus !== before) {
-        try {
-          await refreshList(set, get, focus, get().query);
-          await watchPath(watchFocused(get, focus));
-        } catch (error) {
-          set({ toast: errorMessage(error) });
-        }
-      }
-    }
-  } catch (error) {
-    set({ toast: errorMessage(error), drainingId: null });
-  } finally {
-    trashLocks.delete(path);
-  }
+function preview(state: FileStore, paths: readonly string[]) {
+  const items = paths.map((path) => {
+    const node = nodeByPath(state.nodes, path);
+    return { path, name: node?.name || pathTail(path), sizeBytes: node?.sizeBytes ?? 0 };
+  });
+  return { items, ...previewTotals(items) };
 }
 
-export function requestTrash(set: SetFile, get: GetFile, path: string): void {
+async function moveToBin(set: SetFile, get: GetFile, paths: string[]): Promise<void> {
+  await runBatch(set, get, "recycleBin", paths.length, (onProgress) => trashPaths(paths, onProgress));
+}
+
+export function requestTrash(set: SetFile, get: GetFile, picked: readonly string[]): void {
   if (get().recyclePrompt) return;
-  if (!canDestroy(get(), path)) return;
-  const node = nodeByPath(get().nodes, path);
-  const name = node?.name || pathTail(path);
-  const sizeBytes = node?.sizeBytes ?? 0;
-  const items = singlePreview(path, name, sizeBytes);
+  const paths = deletable(get(), picked);
+  if (paths.length === 0 || deleteBusy(set, get)) return;
   set({
     recyclePrompt: {
       kind: "path",
-      path,
+      paths,
       title: "Move to the Recycle Bin?",
-      items,
-      totalCount: 1,
-      totalBytes: sizeBytes,
-      note: "You can restore it from the Recycle Bin or the Deleted tab.",
+      ...preview(get(), paths),
+      note: "You can restore from the Recycle Bin or the Deleted tab.",
     },
   });
 }
 
-export function beginTrash(set: SetFile, get: GetFile, path: string): void {
-  if (!canDestroy(get(), path)) return;
+export function beginTrash(set: SetFile, get: GetFile, picked: readonly string[]): void {
+  const paths = deletable(get(), picked);
+  if (paths.length === 0) return;
   // Only the liquid canvas plays the drain and calls `finishDrain`. The area map has nothing to wait for.
   const liquid = useVisualizerStore.getState().surface === "liquid";
-  if (liquid && inGraph(get().graphView, path)) {
-    set({ drainingId: path });
+  if (paths.length === 1 && liquid && inGraph(get().graphView, paths[0])) {
+    set({ drainingId: paths[0] });
     return;
   }
-  void commit(set, get, path, "trash");
+  void moveToBin(set, get, paths);
 }
 
 export function finishDrain(set: SetFile, get: GetFile, path: string): void {
   if (get().drainingId !== path) return;
-  void commit(set, get, path, "trash");
+  set({ drainingId: null });
+  void moveToBin(set, get, [path]);
 }
 
-export function requestPermanentDelete(set: SetFile, get: GetFile, path: string): void {
-  if (!canDestroy(get(), path)) return;
-  const node = nodeByPath(get().nodes, path);
-  const name = node?.name || pathTail(path);
-  const sizeBytes = node?.sizeBytes ?? 0;
-  const items = singlePreview(path, name, sizeBytes);
+export function requestPermanentDelete(set: SetFile, get: GetFile, picked: readonly string[]): void {
+  const paths = deletable(get(), picked);
+  if (paths.length === 0 || deleteBusy(set, get)) return;
   set({
     permanentPrompt: {
-      path,
+      paths,
       title: "Permanently delete?",
-      items,
-      totalCount: 1,
-      totalBytes: sizeBytes,
+      ...preview(get(), paths),
       note: "This skips the Recycle Bin. Prefer Delete (or Move to Recycle Bin) unless you are sure.",
     },
   });
@@ -126,12 +85,22 @@ export function requestPermanentDelete(set: SetFile, get: GetFile, path: string)
 
 export async function confirmPermanentDelete(set: SetFile, get: GetFile): Promise<void> {
   const prompt = get().permanentPrompt;
-  if (!prompt || !canDestroy(get(), prompt.path)) {
-    set({ permanentPrompt: null });
-    return;
-  }
   set({ permanentPrompt: null });
-  await commit(set, get, prompt.path, "permanent");
+  const paths = prompt ? deletable(get(), prompt.paths) : [];
+  if (paths.length === 0) return;
+  await runBatch(set, get, "permanent", paths.length, (onProgress) => permanentDeletePaths(paths, onProgress));
+}
+
+/** The item being deleted finishes. Nothing after it starts. */
+export async function stopDelete(set: SetFile, get: GetFile): Promise<void> {
+  const run = get().deleteRun;
+  if (!run || run.stopping) return;
+  set({ deleteRun: { ...run, stopping: true } });
+  try {
+    await cancelDelete();
+  } catch (error) {
+    set({ toast: errorMessage(error) });
+  }
 }
 
 export async function reveal(path: string, set: SetFile): Promise<void> {

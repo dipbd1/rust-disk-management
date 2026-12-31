@@ -10,7 +10,9 @@ A high-performance desktop storage analyzer and file management utility for Wind
 - **FR-1.1:** On launch, the Rust backend shall query all mounted Windows volumes (Fixed NTFS, exFAT, FAT32, and removable drives) and return total capacity, available space, and mount root (`C:\`, `D:\`, etc.).
 
 #### FR-2: Multi-Threaded Directory Scanning
-- **FR-2.1:** An elevated scan of an NTFS drive root shall read the Master File Table. Every other scan (a folder, a non-NTFS volume, or a process that is not elevated) shall walk the tree with parallel `FindFirstFileEx` calls. File size comes from that listing. The walk does not stat each file again.
+- **FR-2.1:** An elevated scan of an NTFS drive root shall read the Master File Table. Every other scan (a folder, a non-NTFS volume, or a process that is not elevated) shall walk the tree with parallel directory queries. File length, space on disk, and link tags come from that listing. The walk does not stat each file again, except a file whose data Windows keeps in another stream.
+- **FR-2.1.1:** Every total, order, and share uses space on disk. File length is kept beside it and shown in Details. A file whose contents are only in the cloud is marked and counts as no space. No scan downloads it.
+- **FR-2.1.2:** A cloud folder (OneDrive and other sync clients) is an ordinary folder in both scans, although NTFS stores it as a reparse point. Junctions, symlinks, and mount points are recorded and not followed.
 - **FR-2.2:** Scanning must be non-blocking. Progress updates and partial tree chunks shall stream to the frontend via Tauri v2 IPC `Channel` at a throttled interval (every 100ms). While a scan is running, the graph draws the drive, up to 16 of its largest direct children, and up to five moons on each of the 12 largest of those folders. Level-1 balls keep a stable slot through the end of the scan. New moons ease out from their parent. The radar sweep, scanning label, and path ticker fade out over about 700ms when the scan ends. A click on any ball during the scan selects it and does not open a folder. The app toasts “Scanning in progress. Please wait.” at the top center of the window.
 - **FR-2.3:** Users must be able to cancel an active scan immediately via an atomic cancellation token (`Arc<AtomicBool>`).
 - **FR-2.4:** The scanner shall gracefully skip Windows system-locked directories (`System Volume Information`, `$Recycle.Bin`, restricted AppData junctions) without crashing, logging them as `access_deniedCount`.
@@ -41,17 +43,19 @@ A high-performance desktop storage analyzer and file management utility for Wind
 - **FR-5.1:** Deleting a file/folder via "Move to Recycle Bin" shall invoke the native Windows Recycle Bin API (`trash` crate).
 - **FR-5.2:** Upon successful deletion, the backend shall return the byte count that left the folder (`freedBytes`), and the frontend shall subtract that size up the ancestor tree in O(depth) time without requiring a full disk re-scan.
 - **FR-5.3:** Before any user-initiated delete, the UI shall show a preview confirm listing the items (scrollable), total count, total size, and destination (Recycle Bin vs permanent).
+- **FR-5.3.1:** Ctrl+click adds or removes a row and Shift+click takes a range in Explorer, Largest, Search, and Types. Delete, Shift+Delete, and the context menu act on every picked row. An item inside another picked folder is counted with that folder.
+- **FR-5.3.2:** Deletes run in the background, one batch at a time, with a progress card. Stop ends the batch after the current item. A failed item does not stop the rest.
 - **FR-5.4:** Successful deletes append a JSONL entry (timestamp, path, size, method) under the app data directory. The Deleted tab shows recent entries and offers Restore when a Recycle Bin match is found, otherwise Open Recycle Bin.
 
 #### FR-6: Find the space
 - **FR-6.1:** Largest files are a page from `ScanIndex` (default 400, clamp 1000). The default order is size descending. Name order is alphabetical, with larger files first when names tie. Folder order groups by parent path, then largest file in that folder. Each order can run in the other direction, and the order is applied to the full scan before paging. Choosing a row selects that file and focuses its parent in the graph. Opening the Largest tab does not load this list. A Scan button at the top of the section starts or restarts the active drive, or the first fixed drive when none is active. After that scan is ready, or once entries are listed, the bar shows Re-scan, Size, Name, and Folder. Re-scan starts the drive again.
-- **FR-6.2:** Search matches file and folder names anywhere in the scan, paged the same way. Results stay in their own store slice, separate from tree pages and the hidden folder list. The left-pane Search section is hidden while `SEARCH_SECTION` is false.
+- **FR-6.2:** Search matches file and folder names anywhere in the scan, paged the same way. Results stay in their own store slice, separate from tree pages and the hidden folder list. The query runs off the window's thread. `SEARCH_SECTION` turns the left-pane Search section on.
 - **FR-6.3:** Types are the top 12 extensions by bytes plus one Other row (count and bytes). Choosing a row opens a paged file list for that extension, including Other.
 - **FR-6.4:** A top-bar Folder action opens the native folder dialog. A drive root still uses the Master File Table when the process is elevated. Every other path uses the folder walk.
 
 #### FR-7: Reclaim, with a sentence
 - **FR-7.1:** Opening Reclaim does not scan. After a finished drive scan, a Scan button walks the index for catalog matches on a background thread, so the window stays responsive. Progress every 100ms reports how many index entries have been checked, the path being matched, and bytes found for each catalog group. The Recycle Bin is queried after that walk. Cancel stops the walk and keeps the previous report. Re-scan runs the pass again once rows are listed. Each row has a tier, the byte total, one sentence, and Reveal.
-- **FR-7.2:** Safe covers user Temp, Windows Temp, the Windows Update download cache, the Delivery Optimization cache, thumbnail cache files, and browser caches. They can be recycled together after one confirm that shows count and bytes.
+- **FR-7.2:** Safe covers user Temp, Windows Temp, the Windows Update download cache, the Delivery Optimization cache, thumbnail cache files, and browser caches. They can be recycled together after one confirm that shows count and bytes. For user Temp and Windows Temp the folder itself stays and its items move one by one, so an item in use stays alone.
 - **FR-7.3:** Rebuilds covers `node_modules` beside a `package.json`, the npm cache, the pip cache, the Cargo registry, and Steam shader caches outside protected folders. The confirm is the same shape. The sentence says the tool will recreate them. `node_modules` is not offered inside `AppData`, `ProgramData`, an editor extension folder, a packaged app, or a Scoop app, because nothing would reinstall it there.
 - **FR-7.4:** Review covers `Windows.old`, Downloads files of at least 100 MiB that are older than 30 days, and Docker or WSL virtual disks. One item at a time. There is no group clean.
 - **FR-7.5:** System explains `hiberfil.sys` and `pagefile.sys` and offers no delete. Recycle Bin size comes from `SHQueryRecycleBinW`. Emptying it is a separate confirm and uses `SHEmptyRecycleBinW`, not `permanent_delete`.
@@ -66,8 +70,8 @@ A high-performance desktop storage analyzer and file management utility for Wind
 - **FR-8.4:** At most 100 groups are returned, largest wasted bytes first.
 
 #### FR-9: What grew
-- **FR-9.1:** A finished scan that was not cancelled saves a compact snapshot for that root: total bytes, each direct child's size, and the 200 largest file paths and sizes. The file lives in the app data directory.
-- **FR-9.2:** The next finished scan of the same root shows folders that grew and large files that are new or bigger. The webview receives that delta list only. Choosing a folder row focuses that folder in the graph. Choosing a file row focuses its parent and selects the file.
+- **FR-9.1:** A finished scan that was not cancelled saves a dated, compact snapshot for that root: total bytes, each direct child's size, and the 200 largest file paths and sizes. Up to 30 stay for each root: the 5 newest, then one a day. The file lives in the app data directory.
+- **FR-9.2:** The next finished scan of the same root shows folders that grew and large files that are new or bigger than in the scan before it, or in the earlier scan the user picks. A file that the earlier list of 200 could have left out is labelled as entering that list, not as new. A snapshot from before 0.2.0 holds file lengths, so both sides of that comparison use lengths. The webview receives that delta list only. Choosing a folder row focuses that folder in the graph. Choosing a file row focuses its parent and selects the file.
 
 #### FR-10: Area map, same cap
 - **FR-10.1:** A visualizer toggle draws a squarified map of the current graph view: the focused folder, at most 60 children, and the existing aggregate. The liquid graph stays the default.
@@ -91,8 +95,8 @@ These decisions are part of the contract. The implementation detail lives in [AR
 
 - React 19 stays (the scaffold is 19; do not downgrade to React 18).
 - ReFS volumes are listed alongside NTFS, exFAT, and FAT32. Removable drives are listed regardless of filesystem.
-- Drive roots (`C:\`) cannot be deleted. `permanent_delete` is the only command allowed to erase bytes, and only after the UI confirmation modal. The backend also refuses never-delete prefixes on `trash_path` and `permanent_delete` without relying on the UI.
-- Reclaim and duplicate review never call `permanent_delete`. They recycle through the Recycle Bin. Emptying the Recycle Bin uses the Windows recycle API.
+- Drive roots (`C:\`) cannot be deleted. `permanent_delete_paths` is the only command allowed to erase bytes, and only after the UI confirmation modal. The backend also refuses never-delete prefixes on `trash_paths` and `permanent_delete_paths` without relying on the UI.
+- Reclaim and duplicate review never delete permanently. They recycle through the Recycle Bin. Emptying the Recycle Bin uses the Windows recycle API.
 - The never-delete list refuses `\Windows\` except the named safe caches for reclaim only (Windows Temp, Windows Update download cache, Delivery Optimization cache), `\Program Files\`, `\Program Files (x86)\`, `\Recovery\`, the `\Users`, user profile, and `\ProgramData` folders themselves, and drive roots. Duplicate review and explorer delete have no Windows-cache exception.
 - Insight, search, reclaim, duplicate, and growth results are never merged into tree pages or the hidden folder list.
 - The area map uses the existing graph payload. It does not raise `GRAPH_CHILD_CAP`.

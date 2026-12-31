@@ -100,7 +100,7 @@ An elevated process can read the NTFS Master File Table for a faster full-drive 
 
 The top bar lists mounted drives. Choose one to scan it. **Folder** opens a folder and scans that path instead.
 
-An elevated scan of an NTFS drive root reads the Master File Table. Every other scan walks the folder with `FindFirstFileEx`. Hidden files are included. Symlinks and reparse points are not followed. `System Volume Information` and `$Recycle.Bin` are not descended.
+An elevated scan of an NTFS drive root reads the Master File Table. Every other scan lists folders in parallel. Hidden files are included. Symlinks and junctions are not followed. OneDrive folders are read like any other folder, and nothing is downloaded. Sizes are the space on disk; Details also shows the file size. `System Volume Information` and `$Recycle.Bin` are not descended.
 
 If the app is not elevated and a fixed NTFS drive is present, it asks once whether to restart as administrator. A folder walk still works if you continue. **Faster scan** restarts the debug session elevated (`npm run dev:admin` does the same). Stop any other dev session first; both need port 1420.
 
@@ -112,8 +112,9 @@ The left pane tabs are Explorer, Largest, Search, Types, Reclaim, Duplicates, Gr
 
 - **Largest** pages files by size. Choosing one selects it and focuses its parent in the graph.
 - **Search** matches names anywhere in the scan. Those results are not the tree.
+- **Several at once:** Ctrl+click adds a row and Shift+click takes a range in Explorer, Largest, Search, and Types. Delete then acts on all of them.
 - **Types** shows the top 12 extensions by bytes, plus Other. Choosing one opens that file list.
-- **Growth** compares this finished scan with the last snapshot of the same root: folders that grew, and large files that are new or bigger. Each row shows a folder or file icon, the parent path, the increase, and the current size. The list sorts by growth, size, or kind.
+- **Growth** compares this finished scan with an earlier one of the same root, and you pick the date: folders that grew, and large files that are new, bigger, or newly among the 200 largest. Each row shows a folder or file icon, the parent path, the increase, and the current size. The list sorts by growth, size, or kind.
 
 The right pane is the liquid graph of the focused folder: at most 60 children, plus one aggregate for the rest. **Area map** draws those same nodes as a squarified map. Liquid stays the default. A click selects. A double click opens a folder.
 

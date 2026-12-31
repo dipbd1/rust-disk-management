@@ -65,14 +65,20 @@ impl ScanIndex {
             .sum();
         let focus = self.to_file_node(id);
         let rest_count = focus.child_count.saturating_sub(shown.len() as u64);
-        let children = shown
-            .into_iter()
-            .map(|cid| self.to_file_node(cid))
-            .collect();
+        let children = shown.iter().map(|cid| self.to_file_node(*cid)).collect();
         let other = if rest_count == 0 {
             None
         } else {
-            Some(self.aggregate(id, rest_count, focus.size_bytes.saturating_sub(shown_sum)))
+            let shown_length: u64 = shown
+                .iter()
+                .map(|cid| self.nodes[cid.0 as usize].file_bytes)
+                .sum();
+            Some(self.aggregate(
+                id,
+                rest_count,
+                focus.size_bytes.saturating_sub(shown_sum),
+                focus.file_bytes.saturating_sub(shown_length),
+            ))
         };
         Ok(GraphView {
             focus,
@@ -134,7 +140,7 @@ impl ScanIndex {
         ids
     }
 
-    fn cmp_desc(&self, a: NodeId, b: NodeId) -> std::cmp::Ordering {
+    pub(super) fn cmp_desc(&self, a: NodeId, b: NodeId) -> std::cmp::Ordering {
         let left = &self.nodes[a.0 as usize];
         let right = &self.nodes[b.0 as usize];
         right
@@ -168,6 +174,8 @@ impl ScanIndex {
             kind: node.kind,
             category: node.category,
             size_bytes: node.size_bytes,
+            file_bytes: node.file_bytes,
+            cloud_only: node.cloud_only,
             child_count: node.child_count,
             folder_count,
             file_count,
@@ -175,7 +183,7 @@ impl ScanIndex {
         }
     }
 
-    fn aggregate(&self, parent: NodeId, count: u64, size_bytes: u64) -> FileNode {
+    fn aggregate(&self, parent: NodeId, count: u64, size_bytes: u64, file_bytes: u64) -> FileNode {
         let parent = &self.nodes[parent.0 as usize];
         let id = format!("aggregate:{}", parent.path);
         let noun = if count == 1 { "item" } else { "items" };
@@ -187,6 +195,8 @@ impl ScanIndex {
             kind: NodeKind::Aggregate,
             category: FileCategory::Other,
             size_bytes,
+            file_bytes,
+            cloud_only: false,
             child_count: count,
             folder_count: 0,
             file_count: count,

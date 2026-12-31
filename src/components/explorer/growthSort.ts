@@ -1,6 +1,6 @@
 import { formatBytes } from "../../lib/format";
 import { toWindowsPath } from "../../lib/paths";
-import type { FileNode, GrowthEntry } from "../../types/filesystem";
+import type { FileNode, GrowthEntry, GrowthSnapshot } from "../../types/filesystem";
 
 export type GrowthSort = "growth" | "size" | "kind";
 
@@ -31,9 +31,16 @@ export function growthNode(entry: GrowthEntry): FileNode {
     kind: entry.kind,
     category: entry.kind === "folder" ? "folder" : "other",
     sizeBytes: entry.sizeBytes,
+    fileBytes: entry.sizeBytes,
+    cloudOnly: false,
     childCount: 0,
     percentOfParent: 0,
   };
+}
+
+export function snapshotLabel(snap: GrowthSnapshot): string {
+  if (snap.takenMs === 0) return "Earlier scan, date not saved";
+  return new Date(snap.takenMs).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 export function deltaShare(delta: number, maxDelta: number): string {

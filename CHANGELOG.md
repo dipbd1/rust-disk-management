@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-31
+
+### Added
+
+- Select several files or folders with Ctrl and Shift in Explorer, Largest, Search, and Types, then delete them together
+- Search tab: finds a name anywhere in the scan
+- Growth keeps up to 30 dated scans for each drive or folder, and you choose which one to compare with
+- Files that are only in the cloud are marked, and Details shows the file size as well as the space on disk
+- A progress card for deletes, with a Stop button
+
+### Changed
+
+- Sizes everywhere are the space a file takes on the drive, not its length; cloud-only, compressed, and sparse files no longer look larger than they are
+- Deletes, search, Growth, and emptying the bin run in the background, so the window keeps responding
+- `PRIVACY.md` describes the dated Growth snapshots
+
+### Fixed
+
+- The administrator scan left out the contents of OneDrive folders
+- Growth showed an old file as new when it moved up into the 200 largest; it now says the file entered that list
+- One open file in Temp kept the whole folder in place; the rest of Temp is now moved and the item in use is listed
+- Largest, Search, and Types lost their list after a delete
+
 ## [0.1.2] — 2026-12-31
 
 ### Added
@@ -71,7 +94,8 @@ First public Windows release.
 
 - Windows-only; not published to crates.io
 
-[Unreleased]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/dipbd1/rust-disk-management/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/dipbd1/rust-disk-management/releases/tag/v0.1.0

@@ -25,7 +25,7 @@ describe("a cleanup batch", () => {
     const state = useFileStore.getState();
     expect(state.nodes[A]).toBeUndefined();
     expect(state.nodes[B]).toBeDefined();
-    expect(state.recycleReport).toEqual({ movedCount: 1, movedBytes: 10, failures: [{ path: B, reason: "in use" }] });
+    expect(state.recycleReport).toMatchObject({ method: "recycleBin", movedCount: 1, movedBytes: 10, failures: [{ path: B, reason: "in use" }] });
     expect(state.toast).toBeNull();
   });
 

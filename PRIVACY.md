@@ -14,7 +14,7 @@
 ## What the app reads
 
 - **Drives and folders you scan.** The app reads file and folder names, paths, sizes, and related file-system details such as modified dates. The app may start scanning your first fixed drive when it opens. If you choose to run it as administrator, it can read the NTFS Master File Table, which lists every file on the drive, including files of other Windows users.
-- **File contents, only for Duplicates.** When you start a duplicate review, the app reads files of at least 1 MiB that share a size and computes a SHA-256 hash of each. The contents and hashes are not saved to disk.
+- **File contents, only for Duplicates.** When you start a duplicate review, the app reads files of at least 1 MiB that share a size and computes a SHA-256 hash of each. It skips files that are only in the cloud, so it does not download them. The contents and hashes are not saved to disk.
 - **The Recycle Bin.** The app reads its size, and reads its records when you restore an item.
 - **The folder you are viewing.** The app watches it for changes so it can tell you the view is out of date.
 
@@ -26,7 +26,7 @@ Everything below is stored in the profile of the Windows account that runs the a
 
 | Record | Location | Contents | How long it is kept |
 | --- | --- | --- | --- |
-| Growth snapshots | `%APPDATA%\com.anarchy.disk-space-management\growth-snapshots.json` | For each drive or folder scanned to completion: its path and total size; the path, name, type, and size of each item directly inside it; and the path, name, and size of its 200 largest files | One snapshot per scanned drive or folder. A new completed scan of the same location replaces the old one. Otherwise it stays until you delete it. |
+| Growth snapshots | `%APPDATA%\com.anarchy.disk-space-management\growth-snapshots.json` | For each drive or folder scanned to completion: its path and total size, and from 0.2.0 the date and time of the scan; the path, name, type, and size of each item directly inside it; and the path, name, and size of its 200 largest files | From 0.2.0, up to 30 dated snapshots per scanned drive or folder: the 5 newest, then at most one per day. When there are more, the oldest are removed. Before 0.2.0, one undated snapshot, which each new scan of the same location replaced. They stay until you delete them. |
 | Deletion log (from 0.1.1) | `%APPDATA%\com.anarchy.disk-space-management\deletion-log.jsonl` | For each item removed with the app, including cleanup and duplicate removal: time, path, size, and whether it went to the Recycle Bin or was permanently deleted | Until you delete it. The Deleted tab shows the newest 200 entries; the file keeps older ones too. |
 | App window data | `%LOCALAPPDATA%\com.anarchy.disk-space-management\webview-user` and `webview-admin` | Files that Microsoft Edge WebView2 creates to show the window, such as its cache, and your choice to skip the administrator prompt | Until you delete it |
 
@@ -44,7 +44,7 @@ The app makes no other network connections of its own. The publisher runs no ser
 
 - **Choose what is scanned.** Scan a single folder instead of a drive, or cancel a scan. A cancelled scan does not save a growth snapshot.
 - **Stay without administrator rights.** The app works without them.
-- **Delete saved records.** Close the app, press Win+R, open `%APPDATA%\com.anarchy.disk-space-management`, and delete `growth-snapshots.json`, `deletion-log.jsonl`, or the whole folder. To clear the window data, also delete `%LOCALAPPDATA%\com.anarchy.disk-space-management`. The app has no button for this yet. Deleting these records does not affect your own files. Growth starts again from the next scan, and the Deleted tab becomes empty.
+- **Delete saved records.** Close the app, press Win+R, open `%APPDATA%\com.anarchy.disk-space-management`, and delete `growth-snapshots.json`, `deletion-log.jsonl`, or the whole folder. To clear the window data, also delete `%LOCALAPPDATA%\com.anarchy.disk-space-management`. The app has no button for this yet. Deleting these records does not affect your own files. Growth starts again from the next scan, without the earlier dates, and the Deleted tab becomes empty.
 - **Uninstalling.** The setup (`.exe`) uninstaller has a **Delete the application data** option. Silent uninstalls, and uninstalls of the MSI or Scoop version, can leave the folders above behind, so delete them yourself.
 - **Avoid update checks.** There is no setting to turn off the check at startup. You can block the app's internet access in your firewall; everything except updates still works.
 

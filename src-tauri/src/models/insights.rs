@@ -126,6 +126,19 @@ pub struct RecycleBatch {
     pub freed_bytes: u64,
     pub results: Vec<DeleteResult>,
     pub failures: Vec<RecycleFailure>,
+    /// Someone pressed Stop. What was not reached is in neither list.
+    #[serde(default)]
+    pub cancelled: bool,
+}
+
+/// Sent while a batch of deletes runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteProgress {
+    pub done: u64,
+    pub total: u64,
+    pub freed_bytes: u64,
+    pub current_path: String,
 }
 
 /// An item that stayed where it was, and why.
@@ -175,15 +188,37 @@ pub struct DuplicateProgress {
     pub groups: Vec<DuplicateGroup>,
 }
 
+/// What a snapshot comparison can say about one row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GrowthChange {
+    /// In both scans, and bigger now.
+    Grew,
+    /// Not there before.
+    New,
+    /// The earlier scan kept only its largest files and this one was not among them. It is new,
+    /// or it grew from no more than `previous_bytes`.
+    Entered,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GrowthEntry {
     pub path: String,
     pub name: String,
     pub kind: NodeKind,
+    pub change: GrowthChange,
     pub previous_bytes: u64,
     pub size_bytes: u64,
     pub delta_bytes: u64,
+}
+
+/// A saved scan to compare with. `taken_ms` is its id, and is 0 when the date was not saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrowthSnapshot {
+    pub taken_ms: u64,
+    pub total_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -194,6 +229,11 @@ pub struct GrowthDelta {
     pub previous_total: u64,
     pub total_bytes: u64,
     pub entries: Vec<GrowthEntry>,
+    /// Earlier scans of this root, newest first.
+    pub snapshots: Vec<GrowthSnapshot>,
+    pub baseline_ms: Option<u64>,
+    /// The earlier scan saved file lengths and not space on disk, so both sides use lengths.
+    pub by_length: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -6,9 +6,9 @@ export const session = {
   view: 0,
   insight: 0,
   search: 0,
+  growth: 0,
   booted: false,
   stopStale: (): void => {},
 };
 
 export const treeInflight = new Set<string>();
-export const trashLocks = new Set<string>();

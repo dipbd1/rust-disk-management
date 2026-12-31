@@ -8,11 +8,8 @@ use tauri_remote_ui::EmitterExt;
 
 use crate::error::AppError;
 use crate::limits::PROGRESS_INTERVAL_MS;
-use crate::models::{
-    ReclaimProgress, ReclaimReport, ReclaimScanResult, RecycleBatch, RecycleBinStatus,
-};
-use crate::services::guard::GuardMode;
-use crate::services::{deletion, reclaim, recycle_bin};
+use crate::models::{ReclaimProgress, ReclaimReport, ReclaimScanResult, RecycleBinStatus};
+use crate::services::{reclaim, recycle_bin};
 use crate::state::AppState;
 
 const RECLAIM_EVENT: &str = "reclaim-report";
@@ -43,7 +40,7 @@ pub async fn reclaim_report_remote(
 }
 
 #[tauri::command]
-pub fn cancel_reclaim(app_state: State<'_, Arc<AppState>>) -> Result<(), AppError> {
+pub async fn cancel_reclaim(app_state: State<'_, Arc<AppState>>) -> Result<(), AppError> {
     app_state.cancel_reclaim();
     Ok(())
 }
@@ -56,32 +53,6 @@ pub async fn recycle_bin_status() -> Result<RecycleBinStatus, AppError> {
         .map_err(|err| AppError::Reclaim(format!("recycle bin query stopped: {err}")))
 }
 
-#[tauri::command]
-pub async fn recycle_reclaim(
-    app: AppHandle,
-    app_state: State<'_, Arc<AppState>>,
-    ids: Vec<String>,
-) -> Result<RecycleBatch, AppError> {
-    let state = Arc::clone(app_state.inner());
-    let worker = Arc::clone(&state);
-    let paths = match tauri::async_runtime::spawn_blocking(move || {
-        let facts = worker.with_index(|index| Ok(reclaim::snapshot(index)))?;
-        reclaim::recycle_paths_from(&facts, &ids)
-    })
-    .await
-    {
-        Ok(result) => result?,
-        Err(err) => return Err(AppError::Reclaim(format!("reclaim scan stopped: {err}"))),
-    };
-    let log_dir = app.path().app_data_dir().ok();
-    Ok(deletion::trash_many(
-        &state,
-        &paths,
-        GuardMode::Reclaim,
-        log_dir.as_deref(),
-    ))
-}
-
 async fn run_reclaim(
     app: AppHandle,
     state: Arc<AppState>,
@@ -89,70 +60,72 @@ async fn run_reclaim(
 ) -> Result<ReclaimScanResult, AppError> {
     let (generation, cancel) = state.begin_reclaim();
     let cancel_gate = Arc::clone(&cancel);
-    let facts = state.with_index(|index| Ok(reclaim::snapshot(index)))?;
     let emit_state = Arc::clone(&state);
     let emit_app = app.clone();
     let channel = on_progress.clone();
-    let joined = tauri::async_runtime::spawn_blocking(move || {
-        let total = facts.len() as u64;
-        let mut last = Instant::now() - Duration::from_millis(PROGRESS_INTERVAL_MS);
-        let outcome = reclaim::walk(&facts, &cancel_gate, |step| {
-            let force = step.cancelled || step.index_done;
-            if !force && last.elapsed() < Duration::from_millis(PROGRESS_INTERVAL_MS) {
-                return;
+    let joined: Result<Result<Option<ReclaimReport>, AppError>, _> =
+        tauri::async_runtime::spawn_blocking(move || {
+            let facts = emit_state.with_index(|index| Ok(reclaim::snapshot(index)))?;
+            let total = facts.len() as u64;
+            let mut last = Instant::now() - Duration::from_millis(PROGRESS_INTERVAL_MS);
+            let outcome = reclaim::walk(&facts, &cancel_gate, |step| {
+                let force = step.cancelled || step.index_done;
+                if !force && last.elapsed() < Duration::from_millis(PROGRESS_INTERVAL_MS) {
+                    return;
+                }
+                last = Instant::now();
+                publish(
+                    &emit_state,
+                    &emit_app,
+                    generation,
+                    &channel,
+                    reclaim::index_tick(step),
+                );
+            });
+            if outcome.cancelled || cancel_gate.load(Ordering::Relaxed) {
+                return Ok(None);
             }
-            last = Instant::now();
             publish(
                 &emit_state,
                 &emit_app,
                 generation,
                 &channel,
-                reclaim::index_tick(step),
+                reclaim::bin_tick(total, &outcome.group_bytes, 0, false, false),
             );
-        });
-        if outcome.cancelled || cancel_gate.load(Ordering::Relaxed) {
-            return None;
-        }
-        publish(
-            &emit_state,
-            &emit_app,
-            generation,
-            &channel,
-            reclaim::bin_tick(total, &outcome.group_bytes, 0, false, false),
-        );
-        let bin = recycle_bin::query();
-        if cancel_gate.load(Ordering::Relaxed) || emit_state.reclaim_generation() != generation {
+            let bin = recycle_bin::query();
+            if cancel_gate.load(Ordering::Relaxed) || emit_state.reclaim_generation() != generation
+            {
+                publish(
+                    &emit_state,
+                    &emit_app,
+                    generation,
+                    &channel,
+                    reclaim::bin_tick(total, &outcome.group_bytes, 0, true, true),
+                );
+                return Ok(None);
+            }
+            let report = ReclaimReport {
+                rows: outcome.rows,
+                recycle_bin: bin,
+            };
             publish(
                 &emit_state,
                 &emit_app,
                 generation,
                 &channel,
-                reclaim::bin_tick(total, &outcome.group_bytes, 0, true, true),
+                reclaim::bin_tick(
+                    total,
+                    &outcome.group_bytes,
+                    report.recycle_bin.size_bytes,
+                    true,
+                    false,
+                ),
             );
-            return None;
-        }
-        let report = ReclaimReport {
-            rows: outcome.rows,
-            recycle_bin: bin,
-        };
-        publish(
-            &emit_state,
-            &emit_app,
-            generation,
-            &channel,
-            reclaim::bin_tick(
-                total,
-                &outcome.group_bytes,
-                report.recycle_bin.size_bytes,
-                true,
-                false,
-            ),
-        );
-        Some(report)
-    })
-    .await;
+            Ok(Some(report))
+        })
+        .await;
     let report = match joined {
-        Ok(report) => report,
+        Ok(outcome) => outcome?,
         Err(err) => return Err(AppError::Reclaim(format!("reclaim scan stopped: {err}"))),
     };
     let Some(report) = report else {

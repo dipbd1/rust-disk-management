@@ -6,79 +6,92 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_remote_ui::EmitterExt;
 
+use super::background;
 use crate::error::AppError;
-use crate::models::{
-    BinEmptyResult, DuplicateProgress, ExtensionRollup, GrowthDelta, InsightPage, LargestSort,
-    RecycleBatch,
-};
-use crate::services::guard::GuardMode;
-use crate::services::{deletion, duplicates, insights, recycle_bin};
+use crate::models::{DuplicateProgress, ExtensionRollup, GrowthDelta, InsightPage, LargestSort};
+use crate::services::index::ScanIndex;
+use crate::services::insights::InsightCache;
+use crate::services::{duplicates, history, insights};
 use crate::state::AppState;
 
 const DUPLICATE_PROGRESS_EVENT: &str = "duplicate-progress";
 const DUPLICATE_ERROR_EVENT: &str = "duplicate-error";
 
 #[tauri::command]
-pub fn largest_files(
+pub async fn largest_files(
     app_state: State<'_, Arc<AppState>>,
     offset: u32,
     limit: u32,
     sort: LargestSort,
     descending: bool,
 ) -> Result<InsightPage, AppError> {
-    app_state.with_insight(|index, cache| {
+    insight(&app_state, move |index, cache| {
         insights::largest_files(index, cache, offset, limit, sort, descending)
     })
+    .await
 }
 
 #[tauri::command]
-pub fn search_index(
+pub async fn search_index(
     app_state: State<'_, Arc<AppState>>,
     query: String,
     offset: u32,
     limit: u32,
 ) -> Result<InsightPage, AppError> {
-    app_state
-        .with_insight(|index, cache| insights::search_index(index, cache, &query, offset, limit))
+    insight(&app_state, move |index, cache| {
+        insights::search_index(index, cache, &query, offset, limit)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn extension_rollup(app_state: State<'_, Arc<AppState>>) -> Result<ExtensionRollup, AppError> {
-    app_state.with_insight(insights::extension_rollup)
+pub async fn extension_rollup(
+    app_state: State<'_, Arc<AppState>>,
+) -> Result<ExtensionRollup, AppError> {
+    insight(&app_state, insights::extension_rollup).await
 }
 
 #[tauri::command]
-pub fn extension_files(
+pub async fn extension_files(
     app_state: State<'_, Arc<AppState>>,
     extension: String,
     other: bool,
     offset: u32,
     limit: u32,
 ) -> Result<InsightPage, AppError> {
-    app_state.with_insight(|index, cache| {
+    insight(&app_state, move |index, cache| {
         insights::extension_files(index, cache, &extension, other, offset, limit)
     })
+    .await
 }
 
+/// `baseline` is the `takenMs` of an earlier scan. Without it, the scan before this one.
 #[tauri::command]
-pub fn empty_recycle_bin() -> Result<BinEmptyResult, AppError> {
-    recycle_bin::empty()
+pub async fn growth_delta(
+    app: AppHandle,
+    app_state: State<'_, Arc<AppState>>,
+    baseline: Option<u64>,
+) -> Result<GrowthDelta, AppError> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| AppError::History(err.to_string()))?;
+    let state = Arc::clone(app_state.inner());
+    background(move || {
+        let taken = state.growth_taken();
+        state.with_index(|index| history::compare(&dir, index, taken, baseline))
+    })
+    .await
 }
 
-#[tauri::command]
-pub fn growth_delta(app_state: State<'_, Arc<AppState>>) -> Result<GrowthDelta, AppError> {
-    let root = app_state.with_index(|index| {
-        index
-            .root_path()
-            .ok_or_else(|| AppError::History("scan has no root".into()))
-    })?;
-    Ok(app_state.growth().unwrap_or(GrowthDelta {
-        root,
-        has_baseline: false,
-        previous_total: 0,
-        total_bytes: 0,
-        entries: Vec::new(),
-    }))
+/// Runs a query off the window's thread. It holds the session lock, and a first sort of a large
+/// scan takes most of a second.
+async fn insight<T: Send + 'static>(
+    state: &Arc<AppState>,
+    query: impl FnOnce(&ScanIndex, &mut Option<InsightCache>) -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    let state = Arc::clone(state);
+    background(move || state.with_insight(query)).await
 }
 
 #[tauri::command]
@@ -123,25 +136,9 @@ pub async fn start_duplicate_review_remote(
 }
 
 #[tauri::command]
-pub fn cancel_duplicate_review(app_state: State<'_, Arc<AppState>>) -> Result<(), AppError> {
+pub async fn cancel_duplicate_review(app_state: State<'_, Arc<AppState>>) -> Result<(), AppError> {
     app_state.cancel_duplicates();
     Ok(())
-}
-
-#[tauri::command]
-pub fn recycle_duplicate_copies(
-    app: AppHandle,
-    app_state: State<'_, Arc<AppState>>,
-    paths: Vec<String>,
-) -> Result<RecycleBatch, AppError> {
-    let paths = app_state.duplicate_copy_paths(&paths)?;
-    let log_dir = app.path().app_data_dir().ok();
-    Ok(deletion::trash_many(
-        &app_state,
-        &paths,
-        GuardMode::Duplicates,
-        log_dir.as_deref(),
-    ))
 }
 
 async fn run_duplicates(

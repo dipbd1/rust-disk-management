@@ -7,7 +7,7 @@ import { listen } from "tauri-remote-ui/api/event";
 import type {
   BinEmptyResult,
   ChildrenPage,
-  DeleteResult,
+  DeleteProgress,
   DeletionLogEntry,
   DriveInfo,
   DuplicateProgress,
@@ -142,12 +142,28 @@ export function getGraphView(path: string): Promise<GraphView> {
   return invoke<GraphView>("get_graph_view", { path });
 }
 
-export function trashPath(path: string): Promise<DeleteResult> {
-  return invoke<DeleteResult>("trash_path", { path });
+type OnDelete = (progress: DeleteProgress) => void;
+
+/** Every batch reports on the same event. Only one runs at a time. */
+async function runDelete(command: string, args: Record<string, unknown>, onProgress: OnDelete): Promise<RecycleBatch> {
+  const stop = await listen<DeleteProgress>("delete-progress", (event) => onProgress(event.payload));
+  try {
+    return await invoke<RecycleBatch>(command, args);
+  } finally {
+    stop();
+  }
 }
 
-export function permanentDelete(path: string): Promise<DeleteResult> {
-  return invoke<DeleteResult>("permanent_delete", { path });
+export function trashPaths(paths: string[], onProgress: OnDelete): Promise<RecycleBatch> {
+  return runDelete("trash_paths", { paths }, onProgress);
+}
+
+export function permanentDeletePaths(paths: string[], onProgress: OnDelete): Promise<RecycleBatch> {
+  return runDelete("permanent_delete_paths", { paths }, onProgress);
+}
+
+export function cancelDelete(): Promise<void> {
+  return invoke("cancel_delete");
 }
 
 export function recentDeletions(): Promise<DeletionLogEntry[]> {
@@ -242,8 +258,8 @@ function awaitBrowserReclaim(onProgress: (progress: ReclaimProgress) => void): P
   })();
 }
 
-export function recycleReclaim(ids: string[]): Promise<RecycleBatch> {
-  return invoke<RecycleBatch>("recycle_reclaim", { ids });
+export function recycleReclaim(ids: string[], onProgress: OnDelete): Promise<RecycleBatch> {
+  return runDelete("recycle_reclaim", { ids }, onProgress);
 }
 
 export function recycleBinStatus(): Promise<RecycleBinStatus> {
@@ -254,8 +270,9 @@ export function emptyRecycleBin(): Promise<BinEmptyResult> {
   return invoke<BinEmptyResult>("empty_recycle_bin");
 }
 
-export function growthDelta(): Promise<GrowthDelta> {
-  return invoke<GrowthDelta>("growth_delta");
+/** `baseline` is the `takenMs` of an earlier scan. Without it, the scan before this one. */
+export function growthDelta(baseline: number | null = null): Promise<GrowthDelta> {
+  return invoke<GrowthDelta>("growth_delta", { baseline });
 }
 
 export function pickScanFolder(): Promise<string | null> {
@@ -266,8 +283,8 @@ export function cancelDuplicateReview(): Promise<void> {
   return invoke("cancel_duplicate_review");
 }
 
-export function recycleDuplicateCopies(paths: string[]): Promise<RecycleBatch> {
-  return invoke<RecycleBatch>("recycle_duplicate_copies", { paths });
+export function recycleDuplicateCopies(paths: string[], onProgress: OnDelete): Promise<RecycleBatch> {
+  return runDelete("recycle_duplicate_copies", { paths }, onProgress);
 }
 
 export async function startDuplicateReview(onProgress: (progress: DuplicateProgress) => void): Promise<DuplicateProgress> {

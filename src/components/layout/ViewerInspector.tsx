@@ -91,7 +91,9 @@ export function ViewerInspector({ collapsed, onToggle }: ViewerInspectorProps) {
             </span>
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-lg font-bold tracking-tight text-white">{formatBytes(activeNode.sizeBytes)}</span>
+            <span className="text-lg font-bold tracking-tight text-white">
+              {formatBytes(activeNode.sizeBytes)} <span className="text-xs font-normal text-slate-400">on disk</span>
+            </span>
             <span className="font-mono text-xs font-semibold text-cyan-300">{formatShare(activeNode.percentOfParent, diskUsed)}</span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
@@ -102,6 +104,10 @@ export function ViewerInspector({ collapsed, onToggle }: ViewerInspectorProps) {
                 background: `linear-gradient(90deg, ${colors.a}, ${colors.b})`,
               }}
             />
+          </div>
+          <div className="flex items-center justify-between text-slate-400">
+            <span>{activeNode.cloudOnly ? "File size, in the cloud" : "File size"}</span>
+            <span className="font-mono font-medium text-slate-200">{formatBytes(activeNode.fileBytes)}</span>
           </div>
           <div className="flex items-center justify-between text-slate-400">
             <span>Direct contents</span>
@@ -140,7 +146,7 @@ export function ViewerInspector({ collapsed, onToggle }: ViewerInspectorProps) {
             {!isRoot ? (
               <button
                 type="button"
-                onClick={() => requestTrash(activeNode.path)}
+                onClick={() => requestTrash([activeNode.path])}
                 className="flex items-center justify-center rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-amber-200 hover:bg-amber-500/20"
                 title="Move to Recycle Bin"
               >

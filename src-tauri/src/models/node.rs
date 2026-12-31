@@ -27,7 +27,13 @@ pub struct FileNode {
     pub parent_id: Option<String>,
     pub kind: NodeKind,
     pub category: FileCategory,
+    /// Space on disk.
     pub size_bytes: u64,
+    /// File length. More than `size_bytes` for compressed, sparse, and cloud-only files.
+    #[serde(default)]
+    pub file_bytes: u64,
+    #[serde(default)]
+    pub cloud_only: bool,
     pub child_count: u64,
     #[serde(default)]
     pub folder_count: u64,
