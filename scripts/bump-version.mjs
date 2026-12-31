@@ -111,7 +111,7 @@ function setCargoTomlVersion(text, version) {
 
 function cargoLockPackageVersion(text) {
   const block =
-    /\nname = "disk-space-management"\nversion = "([^"]+)"\n/.exec(
+    /\nname = "disk-space-management"\r?\nversion = "([^"]+)"\r?\n/.exec(
       `\n${text}`,
     ) ?? fail('src-tauri/Cargo.lock: missing package "disk-space-management"');
   return block[1];
@@ -119,7 +119,7 @@ function cargoLockPackageVersion(text) {
 
 function setCargoLockPackageVersion(text, version) {
   const next = text.replace(
-    /(\nname = "disk-space-management"\nversion = ")[^"]+("\n)/,
+    /(\nname = "disk-space-management"\r?\nversion = ")[^"]+("\r?\n)/,
     `$1${version}$2`,
   );
   if (next === text) {

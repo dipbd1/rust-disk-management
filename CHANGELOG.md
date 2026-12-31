@@ -7,13 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] — 2026-12-31
+
 ### Added
 
+- Choose which file to keep in a duplicate group; copies in temp or cache folders are marked
+- After a move to the Recycle Bin, an offer to empty the bin, behind the usual confirm
+- Interface tests for the delete and cleanup actions (`npm test`), run in CI
 - Privacy policy (`PRIVACY.md`), linked from the README and the WinGet manifest's `PrivacyUrl`
 
 ### Changed
 
 - WinGet manifests use schema 1.28.0
+- Moving items to the Recycle Bin says "moved", not "freed"; the space returns when the bin is emptied
+- The delete guard also refuses `\Users`, a whole user profile, `\ProgramData`, and `\Recovery`; files inside a profile or `\ProgramData` can still be deleted
+
+### Fixed
+
+- Duplicates suggested keeping a Temp copy over the one in Pictures; it now prefers personal folders and avoids temp and cache folders
+- Recycling duplicates is refused if the file to keep is missing or has changed since the review
+- Reclaim offered `node_modules` inside installed programs, editor extensions, and global npm tools; it now needs a `package.json` beside it and skips those places
+- Deleting from the area map did nothing until the liquid view was opened
+- A cleanup stopped at the first item that failed; it now continues and lists what stayed and why
+- Reclaim listed and counted a match inside another match twice
+- The duplicate finder crashed on a duplicate file named `users`
 
 ## [0.1.1] — 2026-11-25
 
@@ -54,6 +71,7 @@ First public Windows release.
 
 - Windows-only; not published to crates.io
 
-[Unreleased]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/dipbd1/rust-disk-management/releases/tag/v0.1.0

@@ -1,9 +1,11 @@
 import { formatBytes, errorMessage } from "../lib/format";
+import { batchOutcome, emptyBinPrompt } from "../lib/recycle";
 import {
   cancelDuplicateReview,
   cancelReclaim as requestCancelReclaim,
   emptyRecycleBin,
   reclaimReport,
+  recycleBinStatus,
   recycleDuplicateCopies,
   recycleReclaim,
   startDuplicateReview,
@@ -85,13 +87,28 @@ export function dismissRecycle(set: SetFile): void {
   set({ recyclePrompt: null });
 }
 
+export function dismissRecycleReport(set: SetFile): void {
+  set({ recycleReport: null });
+}
+
+/** Asks before emptying, with the size of the whole bin and not just the last move. */
+export async function requestEmptyBin(set: SetFile, get: GetFile): Promise<void> {
+  try {
+    const bin = await recycleBinStatus();
+    if (get().recyclePrompt) return;
+    set({ toast: null, recyclePrompt: emptyBinPrompt(bin) });
+  } catch (error) {
+    set({ toast: errorMessage(error) });
+  }
+}
+
 export async function confirmRecycle(set: SetFile, get: GetFile): Promise<void> {
   const prompt = get().recyclePrompt;
   if (!prompt) return;
   set({ recyclePrompt: null });
   try {
     if (prompt.kind === "reclaim") {
-      applyBatch(set, await recycleReclaim(prompt.ids), prompt.outcome);
+      applyBatch(set, await recycleReclaim(prompt.ids));
       await loadReclaim(set, get);
       return;
     }
@@ -106,13 +123,14 @@ export async function confirmRecycle(set: SetFile, get: GetFile): Promise<void> 
     }
     const emptied = await emptyRecycleBin();
     set({ toast: prompt.outcome ?? `Emptied the Recycle Bin · ${formatBytes(emptied.freedBytes)} freed` });
-    await loadReclaim(set, get);
+    // The offer in a toast can come from any tab. Do not start a pass for a report nobody has open.
+    if (get().reclaim) await loadReclaim(set, get);
   } catch (error) {
     set({ toast: errorMessage(error) });
   }
 }
 
-function applyBatch(set: SetFile, batch: RecycleBatch, outcome?: string): void {
+function applyBatch(set: SetFile, batch: RecycleBatch): void {
   set((state) => {
     const next = batch.results.reduce((acc, result) => ({ ...acc, ...applyDelete(acc, result) }), state);
     return {
@@ -123,7 +141,7 @@ function applyBatch(set: SetFile, batch: RecycleBatch, outcome?: string): void {
       extensionPage: null,
       reclaim: null,
       deletionLog: null,
-      toast: outcome ?? `Moved to the Recycle Bin · ${formatBytes(batch.freedBytes)} freed`,
+      ...batchOutcome(batch),
     };
   });
 }

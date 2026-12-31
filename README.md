@@ -123,7 +123,7 @@ Deletes are meant to feel reversible for early use:
 
 - **Recycle Bin by default.** Delete, Trash, and cleanup actions move items to the Recycle Bin. Permanent delete is opt-in (Shift+Delete or the context-menu item) and needs an extra acknowledgment.
 - **Preview before delete.** Confirms list the items, the count, the total size, and whether they go to the Recycle Bin or are removed for good.
-- **Protected paths.** Drive roots, `\Windows\`, `\Program Files\`, and `\Program Files (x86)\` are refused by the backend even if a confirm is skipped.
+- **Protected paths.** Drive roots, `\Windows\`, `\Program Files\`, `\Program Files (x86)\`, and `\Recovery\` are refused, and so are the `\Users`, user profile, and `\ProgramData` folders themselves. They are refused by the backend even if a confirm is skipped.
 - **Recent deletions.** The Deleted tab logs what this app removed and offers Restore when the Recycle Bin still has the item, or Open Recycle Bin otherwise.
 
 ## Privacy
@@ -132,18 +132,18 @@ Scans stay on your PC, and there is no telemetry. The app saves growth snapshots
 
 ## Cleanup rules
 
-Delete asks with that preview, then moves the selection to the Recycle Bin and reports the freed bytes. Shift+Delete asks before permanent delete. Clicking the drive that is already the scan root returns to that root and does not start another walk.
+Delete asks with that preview, then moves the selection to the Recycle Bin. The space is free once the bin is emptied, and the app offers that. Shift+Delete asks before permanent delete. Clicking the drive that is already the scan root returns to that root and does not start another walk.
 
 **Reclaim** lists only catalog matches, each with a sentence:
 
 - **Safe** — user Temp, Windows Temp, Windows Update downloads, Delivery Optimization, thumbnail caches, and browser caches. One confirm recycles that group.
-- **Rebuilds** — `node_modules`, npm cache, pip cache, the Cargo registry, and Steam shader caches that are not under a protected folder. The tools recreate them. Same confirm.
+- **Rebuilds** — `node_modules` beside a `package.json`, npm cache, pip cache, the Cargo registry, and Steam shader caches that are not under a protected folder. The tools recreate them. Same confirm.
 - **Review** — `Windows.old`, Downloads files of at least 100 MiB older than 30 days, and Docker or WSL virtual disks. One item at a time.
 - **System** — `hiberfil.sys` and `pagefile.sys` are explained and cannot be deleted here. Recycle Bin size is read from Windows. Emptying the bin is a separate confirm and uses the Recycle Bin API.
 
-Nothing under `\Windows\` is recycled except the named safe caches above. Nothing under `\Program Files\` or `\Program Files (x86)\` is recycled. There is no “clean everything.”
+Nothing under `\Windows\` is recycled except the named safe caches above. Nothing under `\Program Files\` or `\Program Files (x86)\` is recycled. There is no “clean everything.” If some items cannot be moved, the rest still are, and the app lists what stayed and why.
 
-**Duplicates** does not run during a scan. You start it. It hashes files of at least 1 MiB that share a size, skips hard links, cloud-only files, and protected paths (with no Windows-cache exception), and keeps one copy. Recycling the others is a confirm. At most 100 groups are shown.
+**Duplicates** does not run during a scan. You start it. It hashes files of at least 1 MiB that share a size, skips hard links, cloud-only files, and protected paths (with no Windows-cache exception), and keeps one copy. It suggests the copy in your personal folders and avoids temp and cache folders, and you can choose another. Recycling the others is a confirm. At most 100 groups are shown.
 
 ## Develop
 
@@ -156,6 +156,7 @@ The debug build also serves the UI at `http://localhost:1420` through the remote
 
 ```bash
 cargo test --manifest-path src-tauri/Cargo.toml
+npm test
 npx tsc --noEmit
 ```
 

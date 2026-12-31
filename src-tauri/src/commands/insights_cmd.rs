@@ -136,12 +136,12 @@ pub fn recycle_duplicate_copies(
 ) -> Result<RecycleBatch, AppError> {
     let paths = app_state.duplicate_copy_paths(&paths)?;
     let log_dir = app.path().app_data_dir().ok();
-    deletion::trash_many(
+    Ok(deletion::trash_many(
         &app_state,
         &paths,
         GuardMode::Duplicates,
         log_dir.as_deref(),
-    )
+    ))
 }
 
 async fn run_duplicates(

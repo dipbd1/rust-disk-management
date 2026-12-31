@@ -57,6 +57,7 @@ pub fn run() {
             commands::reclaim_cmd::reclaim_report_remote,
             commands::reclaim_cmd::cancel_reclaim,
             commands::reclaim_cmd::recycle_reclaim,
+            commands::reclaim_cmd::recycle_bin_status,
             commands::insights_cmd::empty_recycle_bin,
             commands::insights_cmd::growth_delta,
             commands::insights_cmd::pick_scan_folder,

@@ -14,6 +14,7 @@ import type {
   ReclaimReport,
   ScanProgress,
 } from "../types/filesystem";
+import type { BinToast, RecycleReport } from "../lib/recycle";
 
 export type LeftTab =
   | "explorer"
@@ -43,7 +44,7 @@ type PreviewFields = {
 };
 
 export type RecyclePrompt =
-  | (PreviewFields & { kind: "reclaim"; ids: string[]; outcome?: string })
+  | (PreviewFields & { kind: "reclaim"; ids: string[] })
   | (PreviewFields & { kind: "bin"; outcome?: string })
   | (PreviewFields & { kind: "duplicates"; paths: string[] })
   | (PreviewFields & { kind: "path"; path: string });
@@ -86,7 +87,7 @@ export interface FileData {
   query: string;
   stale: boolean;
   stalePath: string | null;
-  toast: string | null;
+  toast: string | BinToast | null;
   permanentPrompt: PermanentPrompt | null;
   drainingId: string | null;
   elevated: boolean;
@@ -104,6 +105,7 @@ export interface FileData {
   duplicateRun: DuplicateRun | null;
   growth: GrowthDelta | null;
   recyclePrompt: RecyclePrompt | null;
+  recycleReport: RecycleReport | null;
   deletionLog: DeletionLogEntry[] | null;
 }
 
@@ -150,6 +152,8 @@ export interface FileActions {
   promptRecycle: (prompt: RecyclePrompt) => void;
   confirmRecycle: () => Promise<void>;
   dismissRecycle: () => void;
+  dismissRecycleReport: () => void;
+  requestEmptyBin: () => Promise<void>;
 }
 
 export type FileStore = FileData & FileActions;
@@ -188,5 +192,6 @@ export const initialData: FileData = {
   duplicateRun: null,
   growth: null,
   recyclePrompt: null,
+  recycleReport: null,
   deletionLog: null,
 };

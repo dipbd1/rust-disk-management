@@ -122,8 +122,18 @@ pub struct ReclaimProgress {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecycleBatch {
+    /// Bytes that left their folders. The space is free only once the bin is emptied.
     pub freed_bytes: u64,
     pub results: Vec<DeleteResult>,
+    pub failures: Vec<RecycleFailure>,
+}
+
+/// An item that stayed where it was, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecycleFailure {
+    pub path: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +142,8 @@ pub struct DuplicateFile {
     pub path: String,
     pub name: String,
     pub size_bytes: u64,
+    /// Sits in a temp or cache folder.
+    pub temporary: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -142,6 +154,13 @@ pub struct DuplicateGroup {
     pub wasted_bytes: u64,
     pub keeper: DuplicateFile,
     pub copies: Vec<DuplicateFile>,
+}
+
+impl DuplicateGroup {
+    /// Every file in the group. The suggested keeper is first.
+    pub fn files(&self) -> impl Iterator<Item = &DuplicateFile> {
+        std::iter::once(&self.keeper).chain(&self.copies)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

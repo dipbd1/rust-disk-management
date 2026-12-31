@@ -2,10 +2,6 @@ import { ancestorChain, toWindowsPath } from "./paths";
 import { previewTotals } from "./deletePreview";
 import type { DeletePreviewItem, ReclaimReport, ReclaimRow, ReclaimTier } from "../types/filesystem";
 
-export const COMES_BACK_TOAST =
-  "In the Recycle Bin. This space comes back the next time those tools need the files.";
-export const STAYS_FREE_TOAST = "Emptied the Recycle Bin. This space stays free.";
-
 export interface ReclaimFigures {
   comesBack: number;
   rebuilds: number;
@@ -73,7 +69,6 @@ export function groupPrompt(
   totalCount: number;
   totalBytes: number;
   note: string;
-  outcome: string;
 } {
   const items = rowPreviewItems(rows);
   const bytes = rows.reduce((sum, row) => sum + row.sizeBytes, 0);
@@ -86,7 +81,6 @@ export function groupPrompt(
       totalCount: count || totals.totalCount,
       totalBytes: bytes || totals.totalBytes,
       note: "Windows and browsers recreate these. You can restore them from the bin.",
-      outcome: COMES_BACK_TOAST,
     };
   }
   return {
@@ -95,7 +89,6 @@ export function groupPrompt(
     totalCount: count || totals.totalCount,
     totalBytes: bytes || totals.totalBytes,
     note: "The next install or build downloads them again. You can restore them from the bin.",
-    outcome: COMES_BACK_TOAST,
   };
 }
 

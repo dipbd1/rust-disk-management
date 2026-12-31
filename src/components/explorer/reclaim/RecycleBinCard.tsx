@@ -1,5 +1,5 @@
 import { formatBytes } from "../../../lib/format";
-import { STAYS_FREE_TOAST } from "../../../lib/reclaimView";
+import { emptyBinPrompt } from "../../../lib/recycle";
 import type { RecycleBinStatus } from "../../../types/filesystem";
 import { useFileStore } from "../../../store/useFileStore";
 import { reclaimButton } from "./buttons";
@@ -18,19 +18,7 @@ export function RecycleBinCard({ bin }: { bin: RecycleBinStatus }) {
       <button
         type="button"
         className={`mt-3 ${reclaimButton.danger}`}
-        onClick={() =>
-          promptRecycle({
-            kind: "bin",
-            title: "Empty the Recycle Bin?",
-            items: [],
-            totalCount: bin.available ? Number(bin.itemCount) : 0,
-            totalBytes: bin.available ? bin.sizeBytes : 0,
-            note: bin.available
-              ? "Windows will permanently remove everything already in the bin. They do not return to the bin. On an SSD they are usually not recoverable."
-              : "Windows will permanently remove whatever is in the bin. The size could not be read. They do not return to the bin. On an SSD they are usually not recoverable.",
-            outcome: STAYS_FREE_TOAST,
-          })
-        }
+        onClick={() => promptRecycle(emptyBinPrompt(bin))}
       >
         Empty bin
       </button>
