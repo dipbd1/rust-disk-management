@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] — 2027-01-02
+
+### Fixed
+
+- Windows listed the publisher as "anarchy"; it is now "Dip Chowdhury", and the setup keeps the install folder from earlier versions
+
 ## [0.2.0] — 2026-12-31
 
 ### Added
@@ -29,7 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Growth showed an old file as new when it moved up into the 200 largest; it now says the file entered that list
 - One open file in Temp kept the whole folder in place; the rest of Temp is now moved and the item in use is listed
 - Largest, Search, and Types lost their list after a delete
-- Windows listed the publisher as "anarchy"; it is now "Dip Chowdhury", and the setup keeps the install folder from earlier versions
 
 ## [0.1.2] — 2026-12-31
 
@@ -95,7 +100,8 @@ First public Windows release.
 
 - Windows-only; not published to crates.io
 
-[Unreleased]: https://github.com/dipbd1/rust-disk-management/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/dipbd1/rust-disk-management/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/dipbd1/rust-disk-management/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/dipbd1/rust-disk-management/compare/v0.1.0...v0.1.1

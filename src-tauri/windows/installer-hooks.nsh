@@ -1,6 +1,6 @@
 ; NSIS hooks for the Windows setup.exe (bundle.windows.nsis.installerHooks).
 ;
-; Up to the first 0.2.0 build no bundle.publisher was set, so Tauri used
+; Up to 0.2.0 no bundle.publisher was set, so Tauri used
 ; "anarchy" from the app identifier. Tauri's installer keeps the chosen install
 ; folder under Software\<publisher>\<product>, so a new publisher alone would
 ; lose it: an update would go to the default folder and leave the old copy
