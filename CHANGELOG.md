@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Growth showed an old file as new when it moved up into the 200 largest; it now says the file entered that list
 - One open file in Temp kept the whole folder in place; the rest of Temp is now moved and the item in use is listed
 - Largest, Search, and Types lost their list after a delete
+- Windows listed the publisher as "anarchy"; it is now "Dip Chowdhury", and the setup keeps the install folder from earlier versions
 
 ## [0.1.2] — 2026-12-31
 

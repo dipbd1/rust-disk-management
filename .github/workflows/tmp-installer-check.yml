@@ -1,0 +1,67 @@
+name: Temporary installer check
+on:
+  push:
+    branches: [claude/project-thread-viudmw]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm }
+      - run: npm ci
+      - name: Build
+        shell: bash
+        run: |
+          echo '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/o.json"
+          npm run tauri build -- --bundles msi,nsis --config "$RUNNER_TEMP/o.json"
+      - name: Upgrade tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://github.com/dipbd1/rust-disk-management/releases/download/v0.2.0/Liquid.Storage.Manager_0.2.0_x64'
+          Invoke-WebRequest "$base-setup.exe" -OutFile old.exe
+          Invoke-WebRequest "${base}_en-US.msi" -OutFile old.msi
+          $new = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe).FullName
+          $msi = (Get-ChildItem src-tauri/target/release/bundle/msi/*.msi).FullName
+          $un = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Liquid Storage Manager'
+          $def = "$env:LOCALAPPDATA\Liquid Storage Manager"
+          $script:bad = 0
+          function Check($n, $ok) { "$(if ($ok) {'PASS'} else {'FAIL'; }) $n"; if (-not $ok) { $script:bad++ } }
+          function Run($f, $a) { $p = Start-Process $f -ArgumentList $a -PassThru; if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "timeout $f $a" }; "exit $($p.ExitCode): $f $a" }
+          function Clean { if (Test-Path $un) { $d=(Get-ItemProperty $un).InstallLocation.Trim('"'); Run "$d\uninstall.exe" "/S _?=$d"; Remove-Item -Recurse -Force $d -EA 0 }
+            'HKCU:\Software\anarchy','HKCU:\Software\Dip Chowdhury',$un,$def | % { Remove-Item -Recurse -Force $_ -EA 0 } }
+          foreach ($c in @(@('custom','/P /UPDATE'),@('custom','/S'),@('default','/P /UPDATE'),@('default','/S'),@('override','/S /D=C:\LSM Other'))) {
+            "=== old in $($c[0]), new with $($c[1])"
+            Clean
+            $dir = if ($c[0] -eq 'default') { $def } else { 'C:\LSM Custom' }
+            Run .\old.exe $(if ($c[0] -eq 'default') { '/S' } else { "/S /D=$dir" })
+            Check 'old publisher is anarchy' ((Get-ItemProperty $un).Publisher -eq 'anarchy')
+            $want = if ($c[0] -eq 'override') { 'C:\LSM Other' } else { $dir }
+            Run $new $c[1]
+            $p = Get-ItemProperty $un
+            "publisher=$($p.Publisher) location=$($p.InstallLocation)"
+            Check 'publisher' ($p.Publisher -eq 'Dip Chowdhury')
+            Check 'install folder' ($p.InstallLocation.Trim('"') -eq $want)
+            Check 'app present' (Test-Path "$want\disk-space-management.exe")
+            Check 'no stray default copy' (($want -eq $def) -or -not (Test-Path $def))
+            Check 'old key removed' (-not (Test-Path 'HKCU:\Software\anarchy'))
+          }
+          '=== fresh install'
+          Clean
+          Run $new '/S'
+          Check 'fresh default folder' (Test-Path "$def\disk-space-management.exe")
+          Check 'fresh publisher' ((Get-ItemProperty $un).Publisher -eq 'Dip Chowdhury')
+          Clean
+          '=== msi over msi'
+          function Msi { @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | ? { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'Liquid Storage Manager' }) }
+          Run msiexec "/i `"$PWD\old.msi`" /qn /norestart"
+          $m = Msi; "$($m.Count) $($m.Publisher)"
+          Check 'old msi' ($m.Count -eq 1 -and $m.Publisher -eq 'anarchy')
+          Run msiexec "/i `"$msi`" /qn /norestart"
+          $m = Msi; "$($m.Count) $($m.Publisher)"
+          Check 'msi replaced in place' ($m.Count -eq 1 -and $m.Publisher -eq 'Dip Chowdhury')
+          if ($script:bad) { throw "$script:bad checks failed" }
